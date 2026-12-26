@@ -1,0 +1,121 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { Client } from "@notionhq/client";
+import { operate } from "./src/notion.server";
+import { encode, decode, titleOf } from "./src/blocks";
+const parent = "a".repeat(32);
+const id = "11111111-1111-4111-8111-111111111111";
+function fixture() {
+  const client = new Client({ auth: "fixture", retry: false });
+  const writes: unknown[] = [];
+  const lines = ["Hello", "World"].map((plain_text, i) => ({
+    id: "line" + i,
+    object: "block",
+    type: "paragraph",
+    paragraph: {
+      rich_text: [{ type: "text", plain_text, annotations: { bold: true } }],
+    },
+  }));
+  Object.assign(client.pages, {
+    retrieve: async () => ({
+      object: "page",
+      url: "fixture",
+      id,
+      parent: { type: "page_id", page_id: parent },
+      properties: {
+        title: { type: "title", title: [{ plain_text: "Hello" }] },
+      },
+    }),
+    create: async (data: unknown) => {
+      writes.push(data);
+      return { id };
+    },
+    update: async (data: unknown) => writes.push(data),
+  });
+  Object.assign(client.blocks.children, {
+    list: async () => ({ results: lines }),
+    append: async (data: unknown) => writes.push(data),
+  });
+  Object.assign(client.blocks, {
+    delete: async (data: unknown) => writes.push(data),
+  });
+  return { client, writes, lines };
+}
+test("edits replace only changed blocks, reject stale revisions, and enforce the configured parent", async () => {
+  const { client, writes, lines } = fixture();
+  const page = await operate(client, parent, { action: "open", id });
+  assert("body" in page && page.body);
+  const doc = JSON.parse(page.body);
+  assert.equal(doc.content.length, 2);
+  assert.equal(doc.content[0].content[0].marks[0].type, "bold");
+  const edit = {
+    action: "save" as const,
+    id,
+    revision: page.revision,
+    body: page.body.replace("World", "Tomorrow"),
+  };
+  await operate(client, parent, edit);
+  assert.equal(writes.length, 2);
+  assert.deepEqual(writes[1], { block_id: "line1" });
+  await assert.rejects(operate(client, "b".repeat(32), edit));
+  lines[0].paragraph.rich_text[0].plain_text = "Concurrent edit";
+  const conflict = await operate(client, parent, edit);
+  assert("error" in conflict);
+  assert.equal(writes.length, 2);
+});
+test("creates a child page with Android title and task formatting", async () => {
+  const { client, writes } = fixture();
+  const doc = {
+    type: "doc",
+    content: [
+      {
+        type: "taskList",
+        content: [
+          {
+            type: "taskItem",
+            attrs: { checked: true },
+            content: [
+              { type: "paragraph", content: [{ type: "text", text: "Done" }] },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+  assert.equal(titleOf(doc), "Done");
+  await operate(client, parent, { action: "save", body: JSON.stringify(doc) });
+  assert.deepEqual(writes, [
+    {
+      parent: { page_id: parent },
+      properties: {
+        title: { title: [{ type: "text", text: { content: "Done" } }] },
+      },
+      children: [
+        {
+          type: "to_do",
+          to_do: {
+            checked: true,
+            rich_text: [
+              {
+                type: "text",
+                text: { content: "Done", link: undefined },
+                annotations: {},
+              },
+            ],
+          },
+        },
+      ],
+    },
+  ]);
+});
+test("unsupported pages stay read only and nested blocks do not silently flatten", () => {
+  assert(decode([{ type: "image", image: {} } as never], "Photo").locked);
+  assert.throws(() =>
+    encode([
+      {
+        type: "taskList",
+        content: [{ content: [{ type: "paragraph" }, { type: "bulletList" }] }],
+      },
+    ]),
+  );
+});
