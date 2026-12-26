@@ -4,6 +4,7 @@ import android.content.*;
 import android.database.*;
 import android.database.sqlite.*;
 import java.util.*;
+import java.time.*;
 import java.util.concurrent.*;
 
 final class Notes extends SQLiteOpenHelper {
@@ -53,11 +54,22 @@ final class Notes extends SQLiteOpenHelper {
         }
     }
 
-    List<Note> history(int offset) {
+    static long start(LocalDate day) {
+        return day.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli();
+    }
+
+    int todayCount() {
+        LocalDate today=LocalDate.now();
+        return (int)DatabaseUtils.longForQuery(getReadableDatabase(),
+            "SELECT count(*) FROM notes WHERE state<>? AND updated>=? AND updated<?",
+            new String[]{DRAFT,""+start(today),""+start(today.plusDays(1))});
+    }
+
+    List<Note> history(LocalDate day) {
         List<Note> list = new ArrayList<>();
         try (Cursor c = getReadableDatabase().rawQuery(
-                "SELECT * FROM notes WHERE state<>? ORDER BY updated DESC LIMIT 30 OFFSET ?",
-                new String[]{DRAFT,String.valueOf(offset)})) {
+                "SELECT * FROM notes WHERE state<>? AND updated>=? AND updated<? ORDER BY updated",
+                new String[]{DRAFT,""+start(day),""+start(day.plusDays(1))})) {
             while (c.moveToNext()) list.add(new Note(c));
         }
         return list;

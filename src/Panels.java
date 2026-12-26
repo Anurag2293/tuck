@@ -5,7 +5,6 @@ import android.content.*;
 import android.text.InputType;
 import android.view.*;
 import android.widget.*;
-import java.text.DateFormat;
 import java.util.*;
 import static dev.anurag.tuck.Notes.*;
 
@@ -74,38 +73,6 @@ final class Panels {
         });
     }
 
-    void history(int offset) {
-        disk.execute(()->{
-            List<Note> list=notes.history(offset);
-            app.runOnUiThread(()->{
-                if (app.isDestroyed()) return;
-                String[] labels=new String[list.size()];
-                for (int i=0;i<list.size();i++) {
-                    Note n=list.get(i);
-                    labels[i]=n.state+" · "+DateFormat.getDateTimeInstance(3,3).format(new Date(n.updated))
-                        +"\n"+n.title;
-                }
-                AlertDialog.Builder builder=new AlertDialog.Builder(app).setTitle("Notes")
-                    .setNegativeButton("Close",null);
-                if (list.isEmpty()) builder.setMessage("No saved notes yet.");
-                else builder.setAdapter(new ArrayAdapter<String>(app,android.R.layout.simple_list_item_1,labels) {
-                    public View getView(int i,View view,ViewGroup parent) {
-                        TextView row=(TextView)super.getView(i,view,parent);
-                        row.setSingleLine(false);
-                        row.setMaxLines(3);
-                        row.setMinHeight(app.dp(64));
-                        row.getLayoutParams().height=ViewGroup.LayoutParams.WRAP_CONTENT;
-                        row.setMinimumHeight(app.dp(64));
-                        return row;
-                    }
-                },(d,i)->detail(list.get(i)));
-                if (offset>0) builder.setNeutralButton("Newer",(d,i)->history(offset-30));
-                if (list.size()==30) builder.setPositiveButton("Older",(d,i)->history(offset+30));
-                builder.show();
-            });
-        });
-    }
-
     void detail(Note n) {
         String info=switch(n.state) {
             case CHECK -> "Delivery uncertain. Check Notion first. Sending again may create a duplicate.";
@@ -139,7 +106,7 @@ final class Panels {
                 "\nA copy may already exist." : ""))
             .setNegativeButton("Cancel",null).setPositiveButton("Send",(d,i)->disk.execute(()->{
                 if (notes.transition(n.id,n.state,QUEUED,page)) app.schedule();
-                app.runOnUiThread(app::refresh);
+                app.runOnUiThread(()->{ if (app.book!=null) app.book.load(); });
             })).show();
     }
 }

@@ -2,7 +2,7 @@ package dev.anurag.tuck;
 
 import android.app.*;
 import android.os.*;
-import android.content.res.ColorStateList;
+import static dev.anurag.tuck.Pocket.*;
 import android.graphics.*;
 import android.graphics.drawable.*;
 import android.text.*;
@@ -12,7 +12,62 @@ import java.util.UUID;
 import static dev.anurag.tuck.Notes.*;
 
 public final class MainActivity extends Activity {
-    static final int BG=0xff080908, INK=0xfff2f4ee, LIME=0xffc2fb6b;
+    Pocket pocket;
+    FrameLayout root;
+    Daybook book;
+    TextView label(String text,int size,int color) {
+        TextView v=new TextView(this);
+        v.setText(text);
+        v.setTextSize(size);
+        v.setTextColor(color);
+        return v;
+    }
+
+    void openBook() {
+        if (loading || committing || book!=null) return;
+        editor.getWindowInsetsController().hide(WindowInsets.Type.ime());
+        book=new Daybook(this);
+        pocket.layout.setVisibility(View.GONE);
+        root.addView(book);
+        book.setTranslationY(dp(80));
+        book.animate().translationY(0).setDuration(180).start();
+    }
+
+    void closeBook() {
+        root.removeView(book);
+        book=null;
+        pocket.layout.setVisibility(View.VISIBLE);
+        editor.requestFocus();
+        editor.getWindowInsetsController().show(WindowInsets.Type.ime());
+    }
+
+    @Override public void onBackPressed() {
+        if (book!=null) closeBook();
+        else super.onBackPressed();
+    }
+
+    void updateCount() {
+        pocket.stamp();
+        disk.execute(()->{
+            int n=notes.todayCount();
+            runOnUiThread(()->{
+                pocket.count.setText(n+" today");
+                pocket.count.setContentDescription(n+" today, open Daybook");
+            });
+        });
+    }
+
+    final Runnable tick=new Runnable() {
+        public void run() {
+            updateCount();
+            root.postDelayed(this,60000-System.currentTimeMillis()%60000);
+        }
+    };
+
+    @Override protected void onResume() {
+        super.onResume();
+        tick.run();
+    }
     Notes notes;
     Panels panels;
     EditText editor;
@@ -50,34 +105,29 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         notes=Notes.get(this);
         panels=new Panels(this);
-        LinearLayout root=new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(BG);
+        root=new FrameLayout(this);
+        root.setBackgroundColor(SKY);
         getWindow().setDecorFitsSystemWindows(false);
         root.setOnApplyWindowInsetsListener((v,w)->{
             Insets in=w.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.ime() | WindowInsets.Type.displayCutout());
-            v.setPadding(in.left+dp(18),in.top+dp(8),in.right+dp(18),in.bottom+dp(12));
+            v.setPadding(in.left,in.top,in.right,in.bottom);
             return w;
         });
-        LinearLayout header=row();
-        status=new TextView(this);
-        status.setTextColor(LIME);
-        status.setTextSize(15);
-        header.addView(status,new LinearLayout.LayoutParams(0,-2,1));
-        header.addView(button("Notion",panels::settings));
-        root.addView(header);
+        status=label("",13,INK);
+        status.setGravity(Gravity.CENTER);
         editor=new EditText(this);
         editor.setHint("What’s on your mind?");
-        editor.setTextSize(28);
+        editor.setTextSize(22);
+        editor.setPadding(0,dp(12),0,0);
         editor.setTextColor(INK);
-        editor.setHintTextColor(0xff999d94);
-        editor.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+        editor.setHintTextColor(MUTED);
+        editor.setGravity(Gravity.START|Gravity.TOP);
         editor.setBackground(null);
         GradientDrawable cursor=new GradientDrawable();
-        cursor.setColor(LIME);
+        cursor.setColor(0xffc4660c);
         cursor.setSize(dp(2),dp(32));
         editor.setTextCursorDrawable(cursor);
-        editor.setHighlightColor(0x664da943);
+        editor.setHighlightColor(0x665280bc);
         editor.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE|InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         editor.setFilters(new InputFilter[]{(source,start,end,dest,dstart,dend)->{
             if (dest.length()-(dend-dstart)+(end-start)<=60000) return null;
@@ -87,20 +137,8 @@ public final class MainActivity extends Activity {
         editor.setVerticalScrollBarEnabled(true);
         editor.setSaveEnabled(false);
         editor.setEnabled(false);
-        root.addView(editor,new LinearLayout.LayoutParams(-1,0,1));
-        LinearLayout footer=row();
-        footer.addView(button("Notes",()->panels.history(0)));
-        footer.addView(new Space(this),new LinearLayout.LayoutParams(0,1,1));
-        save=button("Tuck away",this::submit);
-        GradientDrawable pill=new GradientDrawable();
-        pill.setColor(LIME);
-        pill.setCornerRadius(dp(48));
-        save.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33000000),pill,null));
-        save.setPadding(dp(22),dp(8),dp(22),dp(8));
-        save.setTextColor(BG);
-        save.setEnabled(false);
-        footer.addView(save);
-        root.addView(footer);
+        pocket=new Pocket(this);
+        root.addView(pocket.layout);
         setContentView(root);
         editor.addTextChangedListener(new TextWatcher(){
             public void beforeTextChanged(CharSequence s,int start,int count,int after) {}
@@ -109,8 +147,7 @@ public final class MainActivity extends Activity {
                 if (loading || committing) return;
                 revision++;
                 status.setText("Saving…");
-                save.setEnabled(e.length()>0);
-                save.setAlpha(save.isEnabled()?1f:0.55f);
+
                 if (!scheduled) {
                     scheduled=true;
                     editor.postDelayed(write,80);
@@ -133,7 +170,7 @@ public final class MainActivity extends Activity {
                     editor.setEnabled(true);
                     editor.requestFocus();
                     editor.post(()->{
-                        if (editor.isAttachedToWindow()) editor.getWindowInsetsController().show(WindowInsets.Type.ime());
+                        if (book==null && editor.isAttachedToWindow()) editor.getWindowInsetsController().show(WindowInsets.Type.ime());
                     });
                 });
                 if (notes.first(QUEUED)!=null) schedule();
@@ -144,9 +181,7 @@ public final class MainActivity extends Activity {
     void refresh() {
         if (loading) return;
         boolean connected=!notes.vault.page().isEmpty();
-        save.setText(connected ? "Send to Notion" : "Tuck away");
-        save.setEnabled(!committing && editor.length()>0);
-        save.setAlpha(save.isEnabled()?1f:0.55f);
+        save.setContentDescription(connected?"Tuck away and send to Notion":"Tuck away");
         status.setText(editor.length()==0 ? (connected?"Notion set up":"On device") : "Draft saved");
     }
 
@@ -178,7 +213,7 @@ public final class MainActivity extends Activity {
         committing=true;
         editor.removeCallbacks(write);
         scheduled=false;
-        save.setEnabled(false);
+
         disk.execute(()->{
             try {
                 notes.save(key,title(body),body);
@@ -186,7 +221,7 @@ public final class MainActivity extends Activity {
             } catch (Exception ex) {
                 runOnUiThread(()->{
                     committing=false;
-                    save.setEnabled(true);
+
                     status.setText("Save failed. Try again.");
                 });
                 return;
@@ -204,6 +239,7 @@ public final class MainActivity extends Activity {
                 if (!next.isEmpty()) write.run();
                 refresh();
                 status.setText(page.isEmpty()?"Saved on device":"Queued for Notion");
+                updateCount();
                 status.announceForAccessibility(status.getText());
             });
             if (!page.isEmpty()) schedule();
@@ -224,6 +260,7 @@ public final class MainActivity extends Activity {
             editor.removeCallbacks(write);
             write.run();
         }
+        root.removeCallbacks(tick);
         super.onPause();
     }
 }

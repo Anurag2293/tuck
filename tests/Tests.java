@@ -77,7 +77,9 @@ public class Tests extends Activity {
         check(db.first(AUTH)!=null);
         db.configure("","");
         check(db.vault.page().isEmpty());
-        check(db.history(0).size()==2);
+        check(db.todayCount()==2);
+        check(db.history(java.time.LocalDate.now()).size()==2);
+        check(db.history(java.time.LocalDate.now().minusDays(1)).isEmpty());
         db.save("3","a","");
         db.save("3","","");
         check(db.first(DRAFT)==null);

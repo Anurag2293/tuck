@@ -1,12 +1,15 @@
 # Tuck
 
-An Android 11+ plain-text inbox. Launch into the keyboard, type, then tap **Tuck away** to save locally. **Notes** opens history. The current draft reopens automatically. The capture screen is provisional pending a design choice.
+An Android 11+ plain-text inbox. Tuck opens to a timestamped page with the keyboard ready. The current draft reopens automatically.
+
+- **Back pocket** — Type a note and tap **Tuck away**, or swipe down on the page while at the top. A gesture that starts farther down a long note only scrolls. Notes stay on the device unless you set up Notion.
+- **Daybook** — Tap the count beside **today** or swipe up from the pocket. Select a day to see timestamped entries and delivery status. Use the arrows to change weeks or tap the month to return to today. Tap a note for its full text. Tap the draft preview or **Back to writing** to resume.
 
 ## Connect Notion
 
 1. Create a dedicated **internal connection** in the [Notion developer portal](https://app.notion.com/integrations). Grant **Insert Content** only. Create a regular empty page for Tuck in the same workspace and grant the connection access to that page. Avoid granting access to unrelated content.
 2. In Tuck, tap **Notion** and enter the parent page link and internal connection token. Keep the token out of code, chat and logs. Clear the clipboard after pasting.
-3. Save the settings. The next **Send to Notion** queues a new subpage. Access is checked on delivery. Open **Notes** to check the result. Earlier local notes stay local until you open one and choose **Send**.
+3. Save the settings. The next **Tuck away** queues a new subpage. Access is checked on delivery. Open **Daybook** to check the result. Earlier local notes stay local until you open one and choose **Send**.
 
 The first 80 characters of the first nonblank line become the title. The complete text stays in the body. Each delivery is a new page. There is no import, remote editing or two-way reconciliation. The editor accepts 60,000 UTF-16 units per note.
 
