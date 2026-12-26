@@ -1,9 +1,13 @@
 <resources>
     <style name="Tuck" parent="android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">#27426b</item>
-        <item name="android:windowBackground">#c9d6e6</item>
+        <item name="android:colorAccent">@color/ink</item>
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:colorBackgroundFloating">@color/raised</item>
+        <item name="android:dialogCornerRadius">20dp</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
         <item name="android:windowLightStatusBar">true</item>
-        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowLightNavigationBar">true</item>
     </style>
 </resources>

@@ -1,11 +1,15 @@
 package dev.anurag.tuck;
 
 import android.app.Activity;
+import android.content.*;
+import android.database.sqlite.SQLiteDatabase;
 import android.os.Bundle;
 import android.util.Log;
-import org.json.JSONObject;
-import java.nio.charset.StandardCharsets;
+import org.json.*;
 import java.io.IOException;
+import java.util.*;
+import java.util.concurrent.*;
+import static dev.anurag.tuck.Doc.*;
 import static dev.anurag.tuck.Notes.*;
 
 public class Tests extends Activity {
@@ -14,74 +18,578 @@ public class Tests extends Activity {
         if (!result) throw new AssertionError("Check " + (count+1));
         count++;
     }
+    void same(Object got,Object want) {
+        if (!Objects.equals(got,want)) throw new AssertionError("Check " + (count+1) + "\n got: " + got + "\nwant: " + want);
+        count++;
+    }
 
     public void onCreate(Bundle state) {
         super.onCreate(state);
         new Thread(() -> {
             try {
-                run();
+                migration();
+                document();
+                notion();
+                storage();
+                sync();
+                FutureTask<Void> ui=new FutureTask<>(()->{ editor(); return null; });
+                runOnUiThread(ui);
+                ui.get();
                 Log.i("TuckTests",getIntent().getStringExtra("run")+" PASS " + count);
-            } catch (Throwable t) { Log.e("TuckTests","FAIL",t); }
+            } catch (Throwable t) { Log.e("TuckTests",getIntent().getStringExtra("run")+" FAIL",t); }
             finish();
         }).start();
     }
 
-    void run() throws Exception {
-        String page="abcdef1234567890abcdef1234567890";
-        check(Notion.pageId("https://www.notion.so/Inbox-"+page+"?pvs=4#x").equals(page));
-        check(Notion.pageId("abcdef12-3456-7890-abcd-ef1234567890").equals(page));
-        check(Notion.pageId("oops").isEmpty());
-        check(MainActivity.title("  Hi\nmore").equals("Hi"));
-        check(MainActivity.title(new String(new char[79]).replace('\0','x')+"🌊!").endsWith("🌊"));
-        String body=new String(new char[1899]).replace('\0','x')+"🌊\n日本語";
-        JSONObject obj=new JSONObject(new String(Notion.payload(page,"",body),StandardCharsets.UTF_8));
-        check(obj.getJSONObject("parent").getString("page_id").equals(page));
-        check(obj.getJSONObject("properties").getJSONArray("title").getJSONObject(0)
-            .getJSONObject("text").getString("content").equals("Untitled"));
-        var parts=obj.getJSONArray("children").getJSONObject(0).getJSONObject("paragraph").getJSONArray("rich_text");
-        check(parts.length()==2);
-        check((parts.getJSONObject(0).getJSONObject("text").getString("content")+
-            parts.getJSONObject(1).getJSONObject("text").getString("content")).equals(body));
+    void migration() {
+        SQLiteDatabase old=openOrCreateDatabase("notes.db",0,null);
+        old.execSQL("CREATE TABLE notes(id TEXT PRIMARY KEY,title TEXT,body TEXT,state TEXT,page TEXT,updated INTEGER)");
+        old.execSQL("INSERT INTO notes VALUES('a','2*3*4','2*3*4\n- kept as typed','Sent','p',1000)");
+        old.execSQL("INSERT INTO notes VALUES('b','draft','draft','Draft','',2000)");
+        old.setVersion(1);
+        old.close();
         Notes db=Notes.get(this);
-        db.configure(page,"dummy");
-        check(db.vault.token().equals("dummy"));
-        check(!getSharedPreferences("connection",0).getAll().toString().contains("dummy"));
-        db.save("1","original","a");
-        db.save("1","edit",body);
+        Note a=db.get("a");
+        same(a.body,"2*3*4\n- kept as typed");
+        same(a.doc().body(),a.body);
+        same(a.created,1000L);
+        same(a.state,SENT);
+        check(!a.pinned && a.deleted==0 && a.remote.isEmpty() && !a.stale());
+        same(db.first(DRAFT).body,"draft");
+        db.edit("a","new","new","");
+        check(db.get("a").stale());
+        check(!db.queueAll(false));
+        db.erase(List.of("a","b"));
+    }
+
+    Doc sample() {
+        Doc d=new Doc("Trip\nboots\ngloves\nsee site now\nx=1\ny=2");
+        for (int i=0;i<4;i++) d.flags[i]=(byte)BOLD;
+        int site=d.text.indexOf("site");
+        for (int i=site;i<site+4;i++) { d.flags[i]=(byte)(BOLD|ITALIC); d.extra[i]="https://a.b/c"; }
+        int[] types={HEAD1,Doc.CHECK,Doc.CHECK,0,PRE,PRE};
+        List<Line> lines=d.lines();
+        for (int i=5;i>=0;i--) if (types[i]!=0)
+            d.splice(lines.get(i).start,0,styled(""+MARK,0,new Block(types[i],i==2?1:0,i==1)));
+        return d;
+    }
+
+    void document() throws Exception {
+        same(Doc.title("  Hi\nmore"),"Hi");
+        check(Doc.title("x".repeat(79)+"🌊!").endsWith("🌊"));
+        Doc d=sample(), back=Doc.from(d.body(),d.marks());
+        same(d.body(),"Trip\nboots\ngloves\nsee site now\nx=1\ny=2");
+        same(back.text.toString(),d.text.toString());
+        check(Arrays.equals(back.flags,d.flags) && Arrays.equals(back.extra,d.extra));
+        same(d.plain(),"Trip\n[x] boots\n  [ ] gloves\nsee site now\nx=1\ny=2");
+        same(d.markdown(),"# **Trip**\n- [x] boots\n  - [ ] gloves\nsee [***site***](https://a.b/c) now\n```\nx=1\ny=2\n```");
+        same(d.preview(),"1 of 2 done");
+        same(new Doc("").marks(),"");
+        same(Doc.from("ab","{bad").body(),"ab");
+        same(Doc.from("ab","{\"b\":[[9,3,0,0]],\"s\":[[0,99,1]]}").body(),"ab");
+        same(new Doc("a*b [c]").markdown(),"a\\*b \\[c\\]");
+        same(new Doc("one two\n three").words(),3);
+    }
+
+    void notion() throws Exception {
+        String page="abcdef1234567890abcdef1234567890";
+        same(Notion.pageId("https://www.notion.so/Inbox-"+page+"?pvs=4#x"),page);
+        same(Notion.pageId("abcdef12-3456-7890-abcd-ef1234567890"),page);
+        check(Notion.pageId("oops").isEmpty());
+        JSONArray b=Notion.parts(sample()).get(0);
+        same(b.length(),4);
+        same(b.getJSONObject(0).getString("type"),"heading_1");
+        JSONObject todo=b.getJSONObject(1).getJSONObject("to_do");
+        check(todo.getBoolean("checked"));
+        check(!todo.getJSONArray("children").getJSONObject(0).getJSONObject("to_do").getBoolean("checked"));
+        JSONObject link=b.getJSONObject(2).getJSONObject("paragraph").getJSONArray("rich_text").getJSONObject(1);
+        same(link.getJSONObject("text").getJSONObject("link").getString("url"),"https://a.b/c");
+        check(link.getJSONObject("annotations").getBoolean("italic"));
+        same(b.getJSONObject(3).getJSONObject("code").getJSONArray("rich_text").length(),3);
+        String body="x".repeat(1899)+"🌊日本語";
+        JSONArray text=Notion.parts(new Doc(body)).get(0).getJSONObject(0).getJSONObject("paragraph").getJSONArray("rich_text");
+        same(text.length(),2);
+        same(text.getJSONObject(0).getJSONObject("text").getString("content")
+            +text.getJSONObject(1).getJSONObject("text").getString("content"),body);
+        List<JSONArray> many=Notion.parts(new Doc("l\n".repeat(249)+"l"));
+        same(many.size(),3);
+        same(many.get(0).length()+many.get(1).length()+many.get(2).length(),250);
+        Doc deep=new Doc("");
+        for (int i=0;i<250;i++) {
+            if (i>0) deep.splice(deep.length(),0,new Doc("\n"));
+            deep.splice(deep.length(),0,styled(""+MARK,0,new Block(BULLET,i==0?0:1,false)));
+            deep.splice(deep.length(),0,new Doc("k"+i));
+        }
+        int blocks=0;
+        for (JSONArray part:Notion.parts(deep)) for (int i=0;i<part.length();i++) {
+            JSONArray kids=part.getJSONObject(i).getJSONObject("bulleted_list_item").optJSONArray("children");
+            check(kids==null || kids.length()<=100);
+            blocks+=1+(kids==null?0:kids.length());
+        }
+        same(blocks,250);
+        same(Notion.parts(new Doc("")).size(),1);
+        check(!Notion.linkable("javascript:x") && !Notion.linkable("http://") && Notion.linkable("mailto:a@b.c"));
+        JSONObject made=Notion.create(page,"",new JSONArray());
+        same(made.getJSONObject("parent").getString("page_id"),page);
+        same(made.getJSONObject("properties").getJSONArray("title").getJSONObject(0)
+            .getJSONObject("text").getString("content"),"Untitled");
+        for (String m:List.of("PATCH","DELETE")) {
+            var c=(javax.net.ssl.HttpsURLConnection)new java.net.URL("https://api.notion.com").openConnection();
+            c.setRequestMethod(m);
+            same(c.getRequestMethod(),m);
+        }
+    }
+
+    Notes db;
+    FakeNotion web;
+
+    boolean go() {
+        db.queueAll(false);
+        Sync y=new Sync(db,web,()->true);
+        y.gap=0;
+        web.calls.clear();
+        return y.run();
+    }
+
+    String note(String body) {
+        String id=UUID.randomUUID().toString();
+        db.save(id,Doc.title(body),body,"");
+        db.tuck(id,db.vault.page());
+        return id;
+    }
+
+    void edit(String id,String body) { db.edit(id,Doc.title(body),body,db.get(id).marks); }
+
+    Note having(String body) {
+        List<Note> l=db.list("",false,false).stream().filter(n->n.body.equals(body)).toList();
+        same(l.size(),1);
+        return l.get(0);
+    }
+
+    void storage() throws Exception {
+        db=Notes.get(this);
+        db.save("1","one","one","");
+        db.save("1","edit","body","");
         db.close();
-        check(db.first(DRAFT).body.equals(body));
-        check(db.transition("1",DRAFT,QUEUED,page));
-        db.save("1","late","overwrite");
-        db.save("2","next","typing");
-        check(!db.sendOne((t,b)->429));
-        check(db.first(QUEUED).title.equals("edit"));
-        check(db.sendOne((t,b)->{
-            check(t.equals("dummy"));
-            db.save("2","next","still typing");
-            return 200;
-        }));
-        check(db.first(SENT).body.equals(body));
-        check(db.first(DRAFT).body.equals("still typing"));
-        check(!db.sendOne((t,b)->{ throw new AssertionError(); }));
-        db.transition("2",DRAFT,QUEUED,page);
-        db.sendOne((t,b)->{throw new IOException();});
-        check(db.first(CHECK)!=null);
-        db.transition("2",CHECK,SENDING,null);
-        db.close();
-        check(db.first(CHECK)!=null);
-        db.transition("2",CHECK,QUEUED,null);
-        db.sendOne((t,b)->401);
-        check(db.first(AUTH)!=null);
-        db.transition("2",AUTH,QUEUED,"different");
-        db.sendOne((t,b)->{throw new AssertionError();});
-        check(db.first(AUTH)!=null);
-        db.configure("","");
-        check(db.vault.page().isEmpty());
-        check(db.todayCount()==2);
-        check(db.history(java.time.LocalDate.now()).size()==2);
-        check(db.history(java.time.LocalDate.now().minusDays(1)).isEmpty());
-        db.save("3","a","");
-        db.save("3","","");
+        same(db.first(DRAFT).body,"body");
+        check(db.tuck("1",""));
+        db.save("1","late","overwrite","");
+        same(db.get("1").title,"edit");
+        check(!db.queueAll(true));
+        same(db.get("1").state,LOCAL);
+        db.save("2","two","two","");
+        db.tuck("2","");
+        same(db.list("",false,false).size(),2);
+        same(db.list("%",false,false).size(),0);
+        same(db.list("TWO",false,false).size(),1);
+        db.pin(List.of("1"),true);
+        same(db.list("",false,true).get(0).id,"1");
+        db.trash(List.of("1","2"),true);
+        same(db.list("",false,false).size(),0);
+        same(db.list("",true,false).size(),2);
+        db.trash(List.of("2"),false);
+        same(db.get("2").state,LOCAL);
+        db.getWritableDatabase().execSQL("UPDATE notes SET deleted=1000 WHERE id='1'");
+        db.purge();
+        check(db.get("1")==null && db.get("2")!=null);
+        db.duplicate("2");
+        same(db.list("two",false,false).size(),2);
+        db.save("3","a","","");
+        db.save("3","","","");
         check(db.first(DRAFT)==null);
+        db.erase(db.list("",false,false).stream().map(n->n.id).toList());
+        db.configure(FakeNotion.PARENT,"dummy");
+        same(db.vault.token(),"dummy");
+        check(!getSharedPreferences("connection",0).getAll().toString().contains("dummy"));
+    }
+
+    void sync() throws Exception {
+        web=new FakeNotion();
+        String id=note("Trip\nboots\ncoat");
+        check(go());
+        String page=db.get(id).remote;
+        same(web.title(page),"Trip");
+        same(web.text(page),"Trip|boots|coat");
+        same(db.get(id).state,SENT);
+        web.later();
+        go();
+        same(web.writes(),0);
+        same(db.list("",false,false).size(),1);
+
+        // Phone edits touch only the changed block
+        edit(id,"Trip\nboots\nred coat");
+        go();
+        same(web.calls.stream().filter(c->!c.startsWith("GET") && !c.contains("search")).toList(),List.of("PATCH blocks/ID"));
+        same(web.text(page),"Trip|boots|red coat");
+        String keep=web.live(page).get(2);
+        edit(id,"Trip\nsocks\nhat\nboots\nred coat");
+        go();
+        same(web.text(page),"Trip|socks|hat|boots|red coat");
+        same(web.live(page).get(4),keep);
+        edit(id,"Trip\nred coat");
+        go();
+        same(web.text(page),"Trip|red coat");
+        edit(id,"Big trip\nred coat");
+        go();
+        same(web.title(page),"Big trip");
+        same(web.text(page),"Big trip|red coat");
+
+        // Notion edits come back, including one in the same minute as Tuck's own write
+        web.later();
+        web.retype(page,1,"blue coat");
+        web.block(page,"to_do:gloves");
+        go();
+        same(db.get(id).doc().plain(),"Big trip\nblue coat\n[ ] gloves");
+        same(web.writes(),0);
+        web.now=System.currentTimeMillis();
+        web.retype(page,1,"green coat");
+        go();
+        web.retype(page,1,"gold coat");
+        go();
+        same(db.get(id).doc().plain(),"Big trip\ngold coat\n[ ] gloves");
+        web.now-=3600_000;
+
+        // A rename in Notion renames the first line on both sides
+        web.rename(page,"Huge trip");
+        go();
+        same(db.get(id).title,"Huge trip");
+        go();
+        same(web.text(page),"Huge trip|gold coat|gloves");
+        same(web.title(page),"Huge trip");
+
+        // Both sides changed: both survive
+        web.later();
+        web.retype(page,1,"silver coat");
+        edit(id,"Huge trip\ncopper coat");
+        go();
+        same(db.get(id).body,"Huge trip\nsilver coat\ngloves");
+        Note twin=having("Huge trip\ncopper coat");
+        check(twin.twin && !twin.remote.isEmpty() && !twin.remote.equals(page));
+        same(web.text(page),"Huge trip|silver coat|gloves");
+        same(web.text(twin.remote),"Huge trip|copper coat");
+        same(db.list("",false,false).size(),2);
+        go(); go();
+        same(web.writes(),0);
+
+        // The same change on both sides is not a conflict
+        web.later();
+        web.retype(twin.remote,1,"tin coat");
+        edit(twin.id,"Huge trip\ntin coat");
+        go();
+        same(db.list("",false,false).size(),2);
+
+        // A page made in Notion arrives with its title as the first line, and edits go back to the right place
+        web.later();
+        String made=web.write("Groceries","bulleted_list_item:milk","bulleted_list_item:eggs");
+        go();
+        Note g=having("Groceries\nmilk\neggs");
+        check(g.split && g.doc().lines().get(1).type()==BULLET);
+        Doc d=g.doc();
+        d.splice(d.length(),0,new Doc(" x6"));
+        db.edit(g.id,g.title,d.body(),d.marks());
+        go();
+        same(web.text(made),"milk|eggs x6");
+        same(web.title(made),"Groceries");
+        g=db.get(g.id);
+        db.edit(g.id,"Shopping","Shopping\nmilk\neggs x6",g.marks);
+        go();
+        same(web.title(made),"Shopping");
+        same(web.text(made),"milk|eggs x6");
+
+        // Nested lists survive the round trip
+        Doc tree=new Doc("");
+        for (int i=0;i<4;i++) {
+            if (i>0) tree.splice(tree.length(),0,new Doc("\n"));
+            tree.splice(tree.length(),0,styled(""+MARK,0,new Block(Doc.CHECK,i%3,i==1)));
+            tree.splice(tree.length(),0,styled("i"+i,i==2?BOLD:0,null));
+        }
+        String nest=UUID.randomUUID().toString();
+        db.save(nest,"i0",tree.body(),tree.marks());
+        db.tuck(nest,FakeNotion.PARENT);
+        go();
+        same(web.text(db.get(nest).remote),"i0(i1 [x](i2))|i3");
+        web.later();
+        web.block(db.get(nest).remote,"paragraph:end");
+        go();
+        same(db.get(nest).doc().plain(),"[ ] i0\n  [x] i1\n    [ ] i2\n[ ] i3\nend");
+        check(db.get(nest).marks.contains("[4,6,1]")||db.get(nest).doc().markdown().contains("**i2**"));
+
+        // Content Tuck cannot hold makes a note view only
+        web.later();
+        String pic=web.write("Photos","paragraph:look","image:");
+        go();
+        Note v=having("Photos\nlook\n[image]");
+        check(v.partial);
+        edit(v.id,"ruined");
+        same(db.get(v.id).body,"Photos\nlook\n[image]");
+        check(!db.queueAll(true));
+
+        // Deleting, on either side, and bringing back
+        db.trash(List.of(v.id),true);
+        go();
+        check(web.trashed(pic));
+        go();
+        same(db.list("photos",false,false).size(),0);
+        db.trash(List.of(v.id),false);
+        go();
+        check(!web.trashed(pic));
+        web.trash(pic,true);
+        go();
+        same(db.list("photos",true,false).size(),1);
+        db.getWritableDatabase().execSQL("UPDATE notes SET deleted=deleted-200000 WHERE id=?",new Object[]{v.id});
+        web.trash(pic,false);
+        go();
+        same(db.list("photos",false,false).size(),1);
+        db.trash(List.of(v.id),true);
+        db.erase(List.of(v.id));
+        go();
+        check(web.trashed(pic));
+        web.trash(pic,false);
+        go();
+        same(db.list("photos",false,false).size()+db.list("photos",true,false).size(),0);
+
+        // An edit on the phone beats a deletion in Notion
+        web.later();
+        web.trash(made,true);
+        edit(g.id,"Shopping\nmilk\neggs\nrice");
+        go(); go();
+        check(!db.get(g.id).remote.equals(made) && db.get(g.id).deleted==0);
+        same(web.text(db.get(g.id).remote),"Shopping|milk|eggs|rice");
+
+        // An open note is left alone until it is closed
+        web.later();
+        web.retype(page,1,"open coat");
+        db.hold(id);
+        go();
+        same(db.get(id).body,"Huge trip\nsilver coat\ngloves");
+        db.hold(null);
+        go();
+        same(db.get(id).body,"Huge trip\nopen coat\ngloves");
+
+        // Typing while the page is being read is never overwritten
+        web.later();
+        web.retype(page,1,"late coat");
+        web.fault=(m,p)->{ if (m.equals("GET") && p.contains(page+"/children")) edit(id,"Huge trip\ntyped"); return 0; };
+        go();
+        web.fault=(m,p)->0;
+        having("Huge trip\ntyped");
+        go(); go();
+        having("Huge trip\ntyped");
+        having("Huge trip\nlate coat\ngloves");
+
+        // Failures
+        int before=db.list("",false,false).size();
+        String lost=note("Lost reply");
+        web.fault=(m,p)->{ if (m.equals("POST") && p.equals("pages")) throw new IOException(); return 0; };
+        go();
+        same(db.get(lost).state,Notes.CHECK);
+        web.fault=(m,p)->0;
+        go();
+        same(db.get(lost).state,Notes.CHECK);
+        db.getWritableDatabase().execSQL("UPDATE notes SET checked=0 WHERE id=?",new Object[]{lost});
+        go();
+        same(db.get(lost).state,SENT);
+        String landed=note("Landed anyway");
+        web.fault=(m,p)->{
+            if (m.equals("POST") && p.equals("pages")) {
+                try { web.write("Landed anyway","paragraph:Landed anyway"); } catch (JSONException e) { throw new IOException(e); }
+                throw new IOException();
+            }
+            return 0;
+        };
+        go();
+        web.fault=(m,p)->0;
+        go();
+        same(db.get(landed).state,SENT);
+        same(db.list("",false,false).size(),before+2);
+
+        web.fault=(m,p)->429;
+        String busy=note("Busy");
+        check(!go());
+        same(db.get(busy).state,QUEUED);
+        web.fault=(m,p)->m.equals("GET")?403:0;
+        check(go());
+        check(db.trouble().contains("Read content"));
+        same(db.get(busy).state,SENT);
+        web.fault=(m,p)->0;
+        go();
+        same(db.trouble(),"");
+        check(!db.get(busy).base.isEmpty());
+        same(db.list("Busy",false,false).size(),1);
+
+        // A write that stops halfway finishes next time without a false conflict
+        String halfPage=db.get(busy).remote;
+        edit(busy,"Busy\na\nb");
+        web.fault=(m,p)->m.equals("PATCH") && p.contains("children")?502:0;
+        check(!go());
+        edit(busy,"Busier\na\nb");
+        web.fault=(m,p)->m.equals("PATCH") && p.contains("children")?502:0;
+        check(!go());
+        web.fault=(m,p)->0;
+        check(go());
+        same(web.text(halfPage),"Busier|a|b");
+        same(db.list("Bus",false,false).size(),1);
+
+        // Long notes and long lists
+        String big=note("l\n".repeat(249)+"l");
+        for (int i=0;i<110;i++) web.write("n"+i,"paragraph:n"+i);
+        go();
+        same(web.live(db.get(big).remote).size(),250);
+        same(db.list("n1",false,false).size(),21);
+        go();
+        same(web.writes(),0);
+
+        // Losing access to the parent never deletes notes
+        int all=db.list("",false,false).size();
+        web.fault=(m,p)->404;
+        check(go());
+        same(db.list("",false,false).size(),all);
+        check(!db.trouble().isEmpty());
+        db.configure("","");
+        check(go());
+        same(web.calls.size(),0);
+        same(db.trouble(),"");
+        db.erase(db.list("",false,false).stream().map(n->n.id).toList());
+    }
+
+    Editor e;
+    int full;
+
+    void type(String s) { for (char c:s.toCharArray()) e.getText().replace(e.from(),e.to(),""+c); }
+    void back() { int p=e.to(); if (p>0) e.getText().delete(p-1,p); }
+
+    void fresh(String s) {
+        e.load(new Doc(s),s.length());
+    }
+
+    void editor() {
+        e=new Editor(this,new Skin(this),new Editor.Host() {
+            public void edited() {}
+            public void moved() {}
+            public void full() { full++; }
+            public void open(String url) {}
+        });
+        type("- milk\neggs");
+        same(e.doc.plain(),"- milk\n- eggs");
+        type("\n\nend");
+        same(e.doc.plain(),"- milk\n- eggs\nend");
+        same(e.getText().toString(),e.doc.text.toString());
+
+        fresh("");
+        type("1. a\nb");
+        e.indent(1);
+        type("\nc\n\nd");
+        same(e.doc.plain(),"1. a\n  1. b\n  2. c\n2. d");
+        back(); back();
+        same(e.doc.plain(),"1. a\n  1. b\n  2. c\n");
+        back();
+        same(e.doc.plain(),"1. a\n  1. b\n  2. c");
+
+        fresh("");
+        type("[] pack");
+        same(e.doc.lines().get(0).type(),Doc.CHECK);
+        e.setSelection(0);
+        same(e.from(),1);
+        e.setSelection(1,3);
+        e.inline(BOLD);
+        same(e.doc.markdown(),"- [ ] **pa**ck");
+        e.inline(BOLD);
+        same(e.doc.markdown(),"- [ ] pack");
+        e.block(Doc.CHECK);
+        same(e.doc.plain(),"pack");
+        e.heading();
+        same(e.doc.lines().get(0).type(),HEAD1);
+        e.heading();
+        same(e.doc.lines().get(0).type(),HEAD2);
+        e.heading();
+        same(e.doc.lines().get(0).type(),0);
+
+        fresh("");
+        type("a ");
+        e.inline(BOLD);
+        type("bc");
+        e.inline(BOLD);
+        type(" d");
+        same(e.doc.markdown(),"a **bc** d");
+        e.getText().replace(2,4,"bcd");
+        same(e.doc.markdown(),"a **bcd** d");
+
+        fresh("one");
+        type("\n");
+        type("two");
+        String full2=e.doc.body();
+        e.undo();
+        check(e.doc.length()<full2.length());
+        while (e.canUndo()) e.undo();
+        same(e.doc.body(),"one");
+        while (e.canRedo()) e.redo();
+        same(e.doc.body(),"one\ntwo");
+        same(e.getText().toString(),e.doc.text.toString());
+
+        fresh("one\ntwo\nthree");
+        e.setSelection(0,e.length());
+        e.block(BULLET);
+        same(e.doc.plain(),"- one\n- two\n- three");
+        e.undo();
+        same(e.doc.plain(),"one\ntwo\nthree");
+        e.redo();
+        e.setSelection(0,e.length());
+        type("x");
+        same(e.doc.plain(),"x");
+
+        fresh("a\nb");
+        e.block(QUOTE);
+        e.getText().delete(1,2);
+        same(e.doc.text.toString(),"ab");
+        same(e.getText().toString(),"ab");
+
+        fresh("");
+        type("see https://x.io/a. ok");
+        same(e.doc.markdown(),"see [https://x.io/a](https://x.io/a). ok");
+        fresh("go here");
+        e.setSelection(3,7);
+        e.link("https://x.io");
+        same(e.doc.markdown(),"go [here](https://x.io)");
+        e.setSelection(5);
+        same(e.linkNow(),"https://x.io");
+        e.link(null);
+        same(e.doc.markdown(),"go here");
+
+        fresh("Cat cat dog CAT");
+        e.find("cat",0);
+        same(e.hits,List.of(0,4,12));
+        e.step(-1,3);
+        same(e.hit,2);
+        e.replace(3,"cow",false);
+        same(e.doc.body(),"Cat cat dog cow");
+        e.find("cat",0);
+        e.replace(3,"",true);
+        same(e.doc.body(),"  dog cow");
+        e.undo();
+        same(e.doc.body(),"Cat cat dog cow");
+
+        fresh("x".repeat(Editor.LIMIT));
+        type("y");
+        same(full,1);
+        same(e.length(),Editor.LIMIT);
+
+        ClipboardManager board=getSystemService(ClipboardManager.class);
+        fresh("");
+        type("- one\ntwo");
+        e.setSelection(0,e.length());
+        e.onTextContextMenuItem(android.R.id.copy);
+        same(board.getPrimaryClip().getItemAt(0).getText().toString(),"- one\n- two");
+        fresh("");
+        e.onTextContextMenuItem(android.R.id.paste);
+        same(e.doc.plain(),"- one\n- two");
+        same(e.doc.lines().get(1).type(),BULLET);
+        android.text.SpannableString rich=new android.text.SpannableString("big red");
+        rich.setSpan(new android.text.style.StyleSpan(1),4,7,0);
+        rich.setSpan(new android.text.style.ForegroundColorSpan(0xffff0000),0,7,0);
+        board.setPrimaryClip(ClipData.newPlainText("",rich));
+        fresh("");
+        e.onTextContextMenuItem(android.R.id.paste);
+        same(e.doc.markdown(),"big **red**");
+        same(e.getText().getSpans(0,7,android.text.style.ForegroundColorSpan.class).length,0);
     }
 }

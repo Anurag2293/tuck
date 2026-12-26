@@ -1,0 +1,10 @@
+<resources>
+    <color name="bg">#0d0e0f</color>
+    <color name="ink">#f1f2f3</color>
+    <color name="dim">#8b9096</color>
+    <color name="line">#212426</color>
+    <color name="sel">#3a4149</color>
+    <color name="hit">#8f3223</color>
+    <color name="accent">#ff5a40</color>
+    <color name="raised">#1a1c1e</color>
+</resources>
