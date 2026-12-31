@@ -13,6 +13,8 @@ const types: Record<string, string> = {
   paragraph: "paragraph",
   heading_1: "heading",
   heading_2: "heading",
+  heading_3: "heading",
+  heading_4: "heading",
   quote: "blockquote",
   code: "codeBlock",
 };

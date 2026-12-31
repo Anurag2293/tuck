@@ -51,7 +51,7 @@ final class Notion {
     }
 
     static final String[] KINDS = {"paragraph","heading_1","heading_2","bulleted_list_item",
-        "numbered_list_item","to_do","quote","code"};
+        "numbered_list_item","to_do","quote","code","heading_3","heading_4"};
 
     static List<JSONArray> parts(Doc d) throws JSONException { return group(tops(d)); }
 

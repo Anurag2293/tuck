@@ -7,7 +7,7 @@ import java.util.*;
 final class Doc {
     static final char MARK='\u2060';
     static final int BOLD=1, ITALIC=2, STRIKE=4, CODE=8;
-    static final int HEAD1=1, HEAD2=2, BULLET=3, NUMBER=4, CHECK=5, QUOTE=6, PRE=7;
+    static final int HEAD1=1, HEAD2=2, BULLET=3, NUMBER=4, CHECK=5, QUOTE=6, PRE=7, HEAD3=8, HEAD4=9;
     static final int DEEPEST=2;
 
     static final class Block {
@@ -15,11 +15,14 @@ final class Doc {
         final boolean done;
         Block(int type,int indent,boolean done) { this.type=type; this.indent=indent; this.done=done; }
         boolean list() { return type>=BULLET && type<=CHECK; }
+        boolean heading() { return Doc.heading(type); }
         @Override public boolean equals(Object o) {
             return o instanceof Block b && b.type==type && b.indent==indent && b.done==done;
         }
         @Override public int hashCode() { return type*31+indent*7+(done?1:0); }
     }
+
+    static boolean heading(int type) { return type==HEAD1 || type==HEAD2 || type==HEAD3 || type==HEAD4; }
 
     static final class Line {
         int start, end, number;
@@ -222,6 +225,8 @@ final class Doc {
             out.append(switch (l.type()) {
                 case HEAD1 -> "# ";
                 case HEAD2 -> "## ";
+                case HEAD3 -> "### ";
+                case HEAD4 -> "#### ";
                 case QUOTE -> "> ";
                 case CHECK -> "  ".repeat(l.block.indent)+"- "+(l.block.done?"[x] ":"[ ] ");
                 default -> lead(l);

@@ -164,7 +164,9 @@ kbd {
   opacity: 0.75;
 }
 .tiptap h1,
-.tiptap h2 {
+.tiptap h2,
+.tiptap h3,
+.tiptap h4 {
   font-weight: 700;
   line-height: 1.28;
   margin-bottom: 0.35em;
@@ -175,6 +177,12 @@ kbd {
 }
 .tiptap h2 {
   font-size: 1.35em;
+}
+.tiptap h3 {
+  font-size: 1.15em;
+}
+.tiptap h4 {
+  font-size: 1em;
 }
 .tiptap ul,
 .tiptap ol {

@@ -84,6 +84,17 @@ public class Tests extends Activity {
         same(d.plain(),"Trip\n[x] boots\n  [ ] gloves\nsee site now\nx=1\ny=2");
         same(d.markdown(),"# **Trip**\n- [x] boots\n  - [ ] gloves\nsee [***site***](https://a.b/c) now\n```\nx=1\ny=2\n```");
         same(d.preview(),"1 of 2 done");
+        Doc heads=new Doc("");
+        int[] sizes={HEAD1,HEAD2,HEAD3,HEAD4};
+        for (int i=0;i<4;i++) {
+            if (i>0) heads.splice(heads.length(),0,new Doc("\n"));
+            heads.splice(heads.length(),0,styled(""+MARK,0,new Block(sizes[i],0,false)));
+            heads.splice(heads.length(),0,new Doc("h"+(i+1)));
+        }
+        same(heads.markdown(),"# h1\n## h2\n### h3\n#### h4");
+        same(Doc.from(heads.body(),heads.marks()).markdown(),heads.markdown());
+        JSONArray sent=Notion.parts(heads).get(0);
+        for (int i=0;i<4;i++) same(sent.getJSONObject(i).getString("type"),"heading_"+(i+1));
         same(new Doc("").marks(),"");
         same(Doc.from("ab","{bad").body(),"ab");
         same(Doc.from("ab","{\"b\":[[9,3,0,0]],\"s\":[[0,99,1]]}").body(),"ab");
@@ -296,6 +307,50 @@ public class Tests extends Activity {
         same(web.title(made),"Shopping");
         same(web.text(made),"milk|eggs x6");
 
+        // All heading sizes arrive, and an edit beside them leaves them alone
+        web.later();
+        String sized=web.write("Sizes","heading_1:one","heading_2:two","heading_3:three","heading_4:four","paragraph:end");
+        go();
+        Note h=having("Sizes\none\ntwo\nthree\nfour\nend");
+        same(h.doc().markdown(),"# Sizes\n# one\n## two\n### three\n#### four\nend");
+        edit(h.id,"Sizes\none\ntwo\nthree\nfour\nend!");
+        go();
+        same(web.writes(),1);
+        same(web.types(sized),"heading_1|heading_2|heading_3|heading_4|paragraph");
+        Doc small=db.get(h.id).doc();
+        small.extra[small.lines().get(2).head()]=new Block(HEAD4,0,false);
+        db.edit(h.id,h.title,small.body(),small.marks());
+        go();
+        same(web.types(sized),"heading_1|heading_4|heading_3|heading_4|paragraph");
+        same(web.text(sized),"one|two|three|four|end!");
+
+        // A note synced before small headings were kept gets them back, edited or not, without a conflict
+        for (boolean edited:new boolean[]{false,true}) {
+            web.later();
+            String name=edited?"Old edited":"Old";
+            String page3=web.write(name,"heading_2:same","heading_3:same","heading_4:tiny","paragraph:end");
+            go();
+            Note o=having(name+"\nsame\nsame\ntiny\nend");
+            String real=o.doc().markdown();
+            Doc flat=o.doc();
+            for (Line l:flat.lines()) if (heading(l.type()) && l.type()!=HEAD1) flat.extra[l.head()]=new Block(HEAD2,0,false);
+            Doc part=flat.slice(flat.lineEnd(0)+1,flat.length());
+            db.getWritableDatabase().execSQL("UPDATE notes SET marks=?,base=?,checked=? WHERE id=?",new Object[]{flat.marks(),
+                Sync.hash(name+"\0false\0"+part.body()+"\0"+part.marks()),System.currentTimeMillis()+600_000,o.id});
+            db.onUpgrade(db.getWritableDatabase(),3,4);
+            same(db.get(o.id).seen,"");
+            int notes=db.list("",false,false).size();
+            if (edited) edit(o.id,o.body+"!");
+            go();
+            same(db.get(o.id).doc().markdown(),real+(edited?"!":""));
+            same(web.writes(),edited?1:0);
+            same(web.types(page3),"heading_2|heading_3|heading_4|paragraph");
+            same(web.text(page3),"same|same|tiny|end"+(edited?"!":""));
+            same(db.list("",false,false).size(),notes);
+            go();
+            same(web.writes(),0);
+        }
+
         // Nested lists survive the round trip
         Doc tree=new Doc("");
         for (int i=0;i<4;i++) {
@@ -497,12 +552,20 @@ public class Tests extends Activity {
         same(e.doc.markdown(),"- [ ] pack");
         e.block(Doc.CHECK);
         same(e.doc.plain(),"pack");
-        e.heading();
-        same(e.doc.lines().get(0).type(),HEAD1);
-        e.heading();
-        same(e.doc.lines().get(0).type(),HEAD2);
-        e.heading();
+        for (int size:new int[]{HEAD1,HEAD2,HEAD3,HEAD4}) {
+            e.block(size);
+            same(e.doc.lines().get(0).type(),size);
+        }
+        e.block(HEAD4);
         same(e.doc.lines().get(0).type(),0);
+
+        fresh("");
+        type("# a\n## b\n### c\n#### d\ne");
+        same(e.doc.markdown(),"# a\n## b\n### c\n#### d\ne");
+        same(e.doc.lines().get(4).type(),0);
+        e.setSelection(e.length());
+        type("\n##### f");
+        same(e.doc.lines().get(5).type(),0);
 
         fresh("");
         type("a ");

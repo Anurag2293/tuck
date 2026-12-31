@@ -22,8 +22,18 @@ try {
   await p.keyboard.type("!");
   assert.equal(await note.locator("strong").count(), 0);
   await p.keyboard.press("Backspace");
+  await p.keyboard.press("Meta+Shift+b");
+  await p.keyboard.type("!");
+  assert.equal(await note.locator("strong").count(), 1);
+  assert.equal(await note.locator("blockquote").count(), 0);
+  await p.keyboard.press("Meta+Shift+b");
+  await p.keyboard.press("Backspace");
   await p.keyboard.press("Home");
   await button("Format");
+  for (const level of [3, 4]) {
+    await button("Heading " + level);
+    await note.locator("h" + level).waitFor();
+  }
   await button("Heading 1");
   await p.keyboard.press("End");
   await p.keyboard.press("Enter");

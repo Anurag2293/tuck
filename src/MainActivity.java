@@ -157,18 +157,25 @@ public final class MainActivity extends Activity implements Editor.Host {
         LinearLayout tools=skin.row();
         tools.setPadding(dp(10),0,dp(6),0);
         TextView b=glyph("B","Bold",()->editor.inline(BOLD)), i=glyph("I","Italic",()->editor.inline(ITALIC));
-        TextView s=glyph("S","Strikethrough",()->editor.inline(STRIKE)), h=glyph("H","Heading",()->editor.heading());
+        TextView s=glyph("S","Strikethrough",()->editor.inline(STRIKE));
         b.setTypeface(Skin.bold());
-        h.setTypeface(Skin.bold());
         i.setTypeface(Typeface.create(Skin.text,400,true));
         s.setPaintFlags(s.getPaintFlags()|Paint.STRIKE_THRU_TEXT_FLAG);
         marks.put(BOLD,b);
         marks.put(ITALIC,i);
         marks.put(STRIKE,s);
-        blocks.put(HEAD1,h);
-        for (TextView v:List.of(b,i,s,h)) tools.addView(v);
+        for (TextView v:List.of(b,i,s)) tools.addView(v);
         tool(tools,R.drawable.ic_bullet,"Bullet list",BULLET,()->editor.block(BULLET));
         tool(tools,R.drawable.ic_check,"Checklist",Doc.CHECK,()->editor.block(Doc.CHECK));
+        int[] heads={HEAD1,HEAD2,HEAD3,HEAD4};
+        for (int k=0;k<heads.length;k++) {
+            int type=heads[k];
+            TextView h=glyph("H"+(k+1),"Heading "+(k+1),()->editor.block(type));
+            h.setTypeface(Skin.bold());
+            h.setTextSize(16);
+            blocks.put(type,h);
+            tools.addView(h);
+        }
         tool(tools,R.drawable.ic_code,"Code",PRE,()->editor.code());
         linkButton=tool(tools,R.drawable.ic_link,"Link",0,panels::link);
         tool(tools,R.drawable.ic_number,"Numbered list",NUMBER,()->editor.block(NUMBER));
@@ -521,7 +528,7 @@ public final class MainActivity extends Activity implements Editor.Host {
         redo.setVisibility(editor.canRedo()?View.VISIBLE:View.GONE);
         int flags=editor.flagsNow(), block=editor.blockNow();
         marks.forEach((k,v)->light(v,(flags&k)!=0));
-        blocks.forEach((k,v)->light(v,k==block || k==HEAD1 && block==HEAD2 || k==PRE && (flags&CODE)!=0));
+        blocks.forEach((k,v)->light(v,k==block || k==PRE && (flags&CODE)!=0));
         light(linkButton,editor.linkNow()!=null);
     }
 

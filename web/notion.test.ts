@@ -119,3 +119,26 @@ test("unsupported pages stay read only and nested blocks do not silently flatten
     ]),
   );
 });
+test("all four heading levels survive a round trip through Notion", () => {
+  const nodes = [1, 2, 3, 4].map((level) => ({
+    type: "heading",
+    attrs: { level },
+    content: [{ type: "text", text: "Level " + level, marks: [] }],
+  }));
+  const blocks = encode(nodes);
+  assert.deepEqual(
+    blocks.map((b) => b.type),
+    ["heading_1", "heading_2", "heading_3", "heading_4"],
+  );
+  const remote = nodes.map((n, i) => ({
+    type: blocks[i].type,
+    [blocks[i].type!]: {
+      rich_text: [
+        { type: "text", plain_text: n.content[0].text, annotations: {} },
+      ],
+    },
+  }));
+  const { doc, locked } = decode(remote as never, "Level 1");
+  assert.equal(locked, false);
+  assert.deepEqual(doc.content, nodes);
+});

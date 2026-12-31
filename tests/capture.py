@@ -120,7 +120,8 @@ keyboard(True)
 print("PASS draft survives force-stop, tuck, keyboard stays")
 
 tap("Formatting")
-tap("Heading")
+for size in (4, 3, 2, 1):
+    tap("Heading %d" % size)
 text("Packing")
 key("KEYCODE_ENTER")
 tap("Checklist")

@@ -18,6 +18,8 @@ import {
   Strikethrough,
   Heading1,
   Heading2,
+  Heading3,
+  Heading4,
   List,
   ListOrdered,
   ListChecks,
@@ -89,6 +91,20 @@ function Format({ e }: { e: Editor }) {
       "heading",
       () => chain().toggleHeading({ level: 2 }).run(),
       { level: 2 },
+    ],
+    [
+      "Heading 3",
+      Heading3,
+      "heading",
+      () => chain().toggleHeading({ level: 3 }).run(),
+      { level: 3 },
+    ],
+    [
+      "Heading 4",
+      Heading4,
+      "heading",
+      () => chain().toggleHeading({ level: 4 }).run(),
+      { level: 4 },
     ],
     ["Checklist", ListChecks, "taskList", () => chain().toggleTaskList().run()],
     ["Bullets", List, "bulletList", () => chain().toggleBulletList().run()],
@@ -163,7 +179,7 @@ export function Writer({
     immediatelyRender: false,
     extensions: [
       StarterKit.configure({
-        heading: { levels: [1, 2] },
+        heading: { levels: [1, 2, 3, 4] },
         link: { openOnClick: false, defaultProtocol: "https" },
         trailingNode: false,
       }),
@@ -234,7 +250,8 @@ export function Writer({
         e.isEditable
       ) {
         ev.preventDefault();
-        e.commands.toggleBold();
+        ev.stopPropagation();
+        if (!ev.repeat) e.commands.toggleBold();
         return;
       }
       if (ev.key === "Escape") {
@@ -253,8 +270,8 @@ export function Writer({
         save(e.getJSON(), false);
       }
     }
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
   });
   if (!e) return null;
   async function copy(value: string) {

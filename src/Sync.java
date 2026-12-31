@@ -22,7 +22,7 @@ final class Sync {
     private static final class Halt extends ConnectException {}
 
     static final class Remote {
-        String id, title, edited, hash;
+        String id, title, edited, hash, flat;
         long created;
         boolean trashed, partial, split;
         Doc body, doc;
@@ -136,11 +136,39 @@ final class Sync {
                 r.doc.splice(r.doc.length(),0,r.body);
             }
         }
-        r.hash=hash(r.title+"\0"+r.partial+"\0"+r.body.body()+"\0"+r.body.marks());
+        r.hash=hash(r,r.body);
+        Doc flat=r.body.copy();
+        for (int i=0;i<flat.length();i++)
+            if (flat.marked(i) && ((Doc.Block)flat.extra[i]).type>=Doc.HEAD3) flat.extra[i]=new Doc.Block(Doc.HEAD2,0,false);
+        r.flat=hash(r,flat);
         return r;
     }
 
-    private static String hash(String s) {
+    private static String hash(Remote r,Doc body) {
+        return hash(r.title+"\0"+r.partial+"\0"+body.body()+"\0"+body.marks());
+    }
+
+    /** Tuck 0.4.1 and older read smaller headings as the second size. The page has not changed, only what Tuck can hold. */
+    private static boolean flattened(Note n,Remote r) { return !r.flat.equals(r.hash) && r.flat.equals(n.base); }
+
+    private boolean lift(Note n,Remote r) {
+        Doc doc=n.doc();
+        List<Doc.Line> mine=doc.lines();
+        int next=0;
+        for (Doc.Line l:r.doc.lines()) if (l.type()==Doc.HEAD2 || l.type()>=Doc.HEAD3) {
+            String text=r.doc.text.substring(l.start,l.end);
+            for (int i=next;i<mine.size();i++) {
+                Doc.Line m=mine.get(i);
+                if (m.type()!=Doc.HEAD2 || !doc.text.substring(m.start,m.end).equals(text)) continue;
+                doc.extra[m.head()]=l.block;
+                next=i+1;
+                break;
+            }
+        }
+        return notes.lift(n,doc,r.hash);
+    }
+
+    static String hash(String s) {
         try {
             byte[] d=java.security.MessageDigest.getInstance("SHA-256").digest(s.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             return android.util.Base64.encodeToString(d,android.util.Base64.NO_WRAP);
@@ -162,7 +190,7 @@ final class Sync {
     /** Adds a block, and the list items inside it, as lines. Anything Tuck cannot hold makes the page partial. */
     private void read(JSONObject b,int depth,Doc out,Remote r,boolean first) throws IOException, JSONException {
         String name=b.optString("type");
-        int type=name.matches("heading_[34]")?Doc.HEAD2:Arrays.asList(Notion.KINDS).indexOf(name);
+        int type=Arrays.asList(Notion.KINDS).indexOf(name);
         JSONObject in=b.optJSONObject(name);
         boolean kids=b.optBoolean("has_children"), list=type>=Doc.BULLET && type<=Doc.CHECK;
         if (type<0 || depth>Doc.DEEPEST || (depth>0 && !list) || (kids && (!list || depth==Doc.DEEPEST))) r.partial=true;
@@ -244,6 +272,10 @@ final class Sync {
     private void update(Note n) throws IOException, JSONException {
         Remote r=fetch(n.remote);
         if (r.trashed) { notes.unlink(n.id); return; }
+        if (flattened(n,r)) {
+            if (!lift(n,r)) { notes.transition(n.id,SENDING,QUEUED,null); return; }
+            n=notes.get(n.id);
+        }
         boolean moved=n.base.isEmpty()?!same(n,r):!n.base.equals(r.hash);
         if (!n.mine && (moved || r.partial)) { meet(n,r); return; }
         notes.mine(n.id);
@@ -304,6 +336,10 @@ final class Sync {
     }
 
     private void look(Note n,Remote r) {
+        if (flattened(n,r)) {
+            if (!lift(n,r)) return;
+            n=notes.get(n.id);
+        }
         if (r.hash.equals(n.base)) notes.checked(n.id,r.edited);
         else meet(n,r);
     }

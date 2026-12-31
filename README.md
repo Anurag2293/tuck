@@ -3,7 +3,7 @@
 A minimal Android 11+ notes app. It opens on a blank page with the keyboard ready, and the unfinished draft is always there when you come back.
 
 - **Write.** Type, then tap **Tuck** or pull the page down from its top.
-- **Aa.** Opens formatting: bold, italic, strikethrough, two heading sizes, bullets, checklist, code, link, numbers, quote and indent. Typing `- `, `1. `, `[] `, `# `, `## `, `> ` or three backticks and a space at the start of a line does the same. Tap a checkbox to tick it. While reading, tap a link to open it.
+- **Aa.** Opens formatting: bold, italic, strikethrough, bullets, checklist, four heading sizes, code, link, numbers, quote and indent. Typing `- `, `1. `, `[] `, `# ` to `#### `, `> ` or three backticks and a space at the start of a line does the same. Tap a checkbox to tick it. While reading, tap a link to open it.
 - **⋯ on a page.** Word count, find and replace, copy, copy as Markdown, share and delete. Tucked notes also get pin, duplicate and the Notion actions.
 - **Notes.** Tap the list icon or swipe up on the bottom bar. Tap a note to read or edit it. Hold to select several. The ⋯ menu has go to date, sorting, Notion, appearance (Android 12+) and Trash. Deleted notes stay in Trash for 30 days.
 
@@ -20,7 +20,7 @@ Notes and the pages directly under that parent then stay the same on both sides.
 - **Changed on both sides.** The note takes Notion's version, and the phone's version becomes a separate note, marked in the list.
 - **Deleted.** Deleting a note moves its page to Notion's trash, and the reverse. Restoring works both ways. If a note was edited on the phone and deleted in Notion, the edit wins and gets a new page.
 - **View only.** Pages with images, tables, toggles, mentions or anything else Tuck cannot hold can be read on the phone but only edited in Notion.
-- **Not kept.** Text color, underline and comments stay in Notion, but are lost on a block that is rewritten from the phone. Smaller headings become the second heading size.
+- **Not kept.** Text color, underline and comments stay in Notion, but are lost on a block that is rewritten from the phone.
 
 A note being edited is left alone until you leave it. If Notion refuses access, the notes list says which permission is missing.
 

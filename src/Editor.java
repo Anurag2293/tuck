@@ -124,18 +124,20 @@ final class Editor extends EditText {
         if (at==s+1 && doc.lineEnd(at+1)==at+1) {
             put(at,1,"",0,null);
             setBlock(s,b.indent>0?new Block(b.type,b.indent-1,false):null);
-        } else if (b.type>=BULLET) put(at+1,0,""+MARK,typing,new Block(b.type,b.indent,false));
+        } else if (!b.heading()) put(at+1,0,""+MARK,typing,new Block(b.type,b.indent,false));
     }
 
     private void shortcut(int at) {
         int s=doc.lineStart(at);
-        if (doc.marked(s) || at-s>3) return;
+        if (doc.marked(s) || at-s>4) return;
         int type=switch (doc.text.substring(s,at)) {
             case "-","*" -> BULLET;
             case "1." -> NUMBER;
             case "[]","[ ]" -> CHECK;
             case "#" -> HEAD1;
             case "##" -> HEAD2;
+            case "###" -> HEAD3;
+            case "####" -> HEAD4;
             case ">" -> QUOTE;
             case "```" -> PRE;
             default -> 0;
@@ -207,9 +209,9 @@ final class Editor extends EditText {
         }
         String key() { return "i"+flags+","+line+","+done+","+link; }
         @Override public void updateMeasureState(TextPaint p) {
-            boolean head=line==HEAD1 || line==HEAD2, mono=line==PRE || (flags&CODE)!=0;
+            boolean head=heading(line), mono=line==PRE || (flags&CODE)!=0;
             p.setTypeface(Typeface.create(mono?Typeface.MONOSPACE:skin.text,head||(flags&BOLD)!=0?650:400,(flags&ITALIC)!=0));
-            if (head) p.setTextSize(p.getTextSize()*(line==HEAD1?1.36f:1.15f));
+            if (head) p.setTextSize(p.getTextSize()*(line==HEAD1?1.36f:line==HEAD2?1.15f:line==HEAD3?1.07f:1));
             if (mono) p.setTextSize(p.getTextSize()*.88f);
         }
         @Override public void updateDrawState(TextPaint p) {
@@ -287,7 +289,7 @@ final class Editor extends EditText {
         for (Line l:doc.lines()) {
             if (l.block!=null) want(have,want,new Para(skin,l.block,l.number),l.head(),Math.min(l.end+1,e.length()));
             for (Run r:doc.runs(l.start,l.end))
-                if (r.flags!=0 || r.link!=null || l.type()==HEAD1 || l.type()==HEAD2 || l.type()==PRE || l.type()==QUOTE
+                if (r.flags!=0 || r.link!=null || heading(l.type()) || l.type()==PRE || l.type()==QUOTE
                     || (l.block!=null && l.block.done)) want(have,want,new Ink(skin,r.flags,r.link,l.block),r.start,r.end);
         }
         for (Object gone:have.values()) e.removeSpan(gone);
@@ -447,8 +449,6 @@ final class Editor extends EditText {
         change(()->lines.forEach(l->setBlock(l.head(),off?null:
             new Block(type,l.block!=null && l.block.list() && type>=BULLET && type<=CHECK?l.block.indent:0,false))));
     }
-
-    void heading() { block(blockNow()==HEAD1?HEAD2:blockNow()==HEAD2?HEAD2:HEAD1); }
 
     void code() {
         if (from()<to() && doc.text.substring(from(),to()).indexOf('\n')<0) inline(CODE);

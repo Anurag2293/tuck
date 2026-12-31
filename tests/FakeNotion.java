@@ -148,6 +148,12 @@ final class FakeNotion implements Notion.Transport {
         return out;
     }
 
+    String types(String page) throws JSONException {
+        List<String> out=new ArrayList<>();
+        for (String k:live(page)) out.add(all.get(k).getString("type"));
+        return String.join("|",out);
+    }
+
     String text(String page) throws JSONException {
         StringBuilder s=new StringBuilder();
         for (String k:live(page)) {

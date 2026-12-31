@@ -21,7 +21,7 @@ fi
 rm -rf "$out/classes" "$out/dex" "$out/gen"
 mkdir -p "$out/classes" "$out/dex" "$out/gen"
 "$bt/aapt2" compile --dir res -o "$out/resources.zip"
-"$bt/aapt2" link -I "$jar" --manifest "$manifest" --min-sdk-version 30 --target-sdk-version 35 --version-code 5 --version-name 0.4.1 --custom-package dev.anurag.tuck --java "$out/gen" -o "$out/base.apk" "$out/resources.zip"
+"$bt/aapt2" link -I "$jar" --manifest "$manifest" --min-sdk-version 30 --target-sdk-version 35 --version-code 6 --version-name 0.4.2 --custom-package dev.anurag.tuck --java "$out/gen" -o "$out/base.apk" "$out/resources.zip"
 javac --release 17 -classpath "$jar" -d "$out/classes" "${sources[@]}"
 "$bt/d8" --release --min-api 30 --lib "$jar" --output "$out/dex" "$out"/classes/dev/anurag/tuck/*.class
 zip -qj "$out/base.apk" "$out/dex/classes.dex"

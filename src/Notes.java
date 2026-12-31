@@ -28,7 +28,7 @@ final class Notes extends SQLiteOpenHelper {
     }
 
     private Notes(Context context, String book) {
-        super(context, book + "notes.db", null, 3);
+        super(context, book + "notes.db", null, 4);
         notebook = book;
         this.context = context;
         vault = new Vault(context,book);
@@ -37,7 +37,7 @@ final class Notes extends SQLiteOpenHelper {
 
     public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE notes(id TEXT PRIMARY KEY,title TEXT,body TEXT,state TEXT,page TEXT,updated INTEGER)");
-        onUpgrade(db,1,3);
+        onUpgrade(db,1,4);
     }
 
     public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
@@ -47,11 +47,15 @@ final class Notes extends SQLiteOpenHelper {
                 "sent INTEGER NOT NULL DEFAULT 0");
             db.execSQL("UPDATE notes SET created=updated");
         }
-        add(db,"base TEXT NOT NULL DEFAULT ''","seen TEXT NOT NULL DEFAULT ''","checked INTEGER NOT NULL DEFAULT 0",
-            "split INTEGER NOT NULL DEFAULT 0","partial INTEGER NOT NULL DEFAULT 0","mine INTEGER NOT NULL DEFAULT 0",
-            "gone INTEGER NOT NULL DEFAULT 0","twin INTEGER NOT NULL DEFAULT 0");
-        db.execSQL("UPDATE notes SET remote=replace(remote,'-',''), gone=CASE WHEN deleted>0 THEN 2 ELSE 0 END");
-        db.execSQL("CREATE TABLE tombs(remote TEXT PRIMARY KEY, gone INTEGER)");
+        if (oldVersion < 3) {
+            add(db,"base TEXT NOT NULL DEFAULT ''","seen TEXT NOT NULL DEFAULT ''","checked INTEGER NOT NULL DEFAULT 0",
+                "split INTEGER NOT NULL DEFAULT 0","partial INTEGER NOT NULL DEFAULT 0","mine INTEGER NOT NULL DEFAULT 0",
+                "gone INTEGER NOT NULL DEFAULT 0","twin INTEGER NOT NULL DEFAULT 0");
+            db.execSQL("UPDATE notes SET remote=replace(remote,'-',''), gone=CASE WHEN deleted>0 THEN 2 ELSE 0 END");
+            db.execSQL("CREATE TABLE tombs(remote TEXT PRIMARY KEY, gone INTEGER)");
+        }
+        // Version 3 stored every smaller heading as the second size, so pages with one are read again.
+        db.execSQL("UPDATE notes SET seen='' WHERE seen<>'missing' AND marks LIKE '%," + Doc.HEAD2 + ",0,0]%'");
     }
 
     private static void add(SQLiteDatabase db,String... columns) {
@@ -270,6 +274,14 @@ final class Notes extends SQLiteOpenHelper {
         run("UPDATE notes SET state=?,sent=?,base=?,seen=?,checked=?,split=?,mine=0 WHERE id=?",SENT,n.rev,
             r == null ? "" : r.hash,r == null ? "" : r.edited,System.currentTimeMillis(),
             r == null ? (n.split ? 1 : 0) : r.split ? 1 : 0,n.id);
+    }
+
+    /** Gives a note its real heading sizes. This is not an edit, so there is nothing to send. */
+    synchronized boolean lift(Note n,Doc doc,String base) {
+        Note now = get(n.id);
+        if (now == null || now.rev != n.rev || held(n.id)) return false;
+        run("UPDATE notes SET marks=?,base=? WHERE id=?",doc.marks(),base,n.id);
+        return true;
     }
 
     /** Replaces the note with the page. copy first keeps the phone's version as a separate note. */
