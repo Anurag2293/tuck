@@ -31,7 +31,7 @@ final class Sync {
 
     static final class Top {
         String id, type;
-        boolean kids;
+        boolean kids, foreign;
         List<String> same;
     }
 
@@ -113,8 +113,12 @@ final class Sync {
         boolean first=true;
         for (JSONObject b:children(r.id)) {
             Doc piece=new Doc("");
+            boolean partial=r.partial;
+            r.partial=false;
             read(b,0,piece,r,true);
             Top t=new Top();
+            t.foreign=r.partial;
+            r.partial|=partial;
             t.id=b.getString("id");
             t.type=b.optString("type");
             t.kids=b.optBoolean("has_children");
@@ -302,6 +306,8 @@ final class Sync {
             for (Top t:r.tops) {
                 List<String> made=made(t);
                 String id=plain(t.id);
+                // A block Tuck cannot hold was never written by it, whatever its text says.
+                if (t.foreign) return false;
                 if (!mark(made).equals(known.get(id)) && !(made.size()==1 && sent.has(mark(made)))) return false;
                 if (known.containsKey(id)) left.add(id);
             }

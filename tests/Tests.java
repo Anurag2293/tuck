@@ -621,6 +621,22 @@ public class Tests extends Activity {
             having(name+"\noat milk\neggs");
         }
 
+        // So is turning it into something Tuck cannot hold, with the same words
+        String plainNote=note("Turned\nmilk\neggs");
+        go();
+        String turned=db.get(plainNote).remote;
+        edit(plainNote,"Turned\noat milk\neggs");
+        web.fault=(m,p)->m.equals("PATCH")?429:0;
+        check(!go());
+        web.fault=(m,p)->0;
+        web.later();
+        JSONObject box=web.all.get(web.live(turned).get(1));
+        box.put("type","callout").put("callout",box.remove("paragraph"));
+        web.retype(turned,0,"Turned");
+        go();
+        same(web.types(turned),"paragraph|callout|paragraph");
+        having("Turned\noat milk\neggs");
+
         // A write left unfinished by the version before is finished after the update
         String older=note("Older\nrice");
         go();
