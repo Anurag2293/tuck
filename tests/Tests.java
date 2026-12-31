@@ -658,6 +658,42 @@ public class Tests extends Activity {
         same(web.text(queued),"Queue|eggs|milk|milk");
         having("Queue\nmilk\neggs");
 
+        // Deleting one of two blocks that arrived together is an edit too, and so is deleting one that arrived alone
+        for (String[] add:new String[][]{{"Pair","milk","eggs"},{"Alone","milk"}}) {
+            String few=note(add[0]+"\nmilk");
+            go();
+            String at=db.get(few).remote;
+            Doc boxed=new Doc(add[0]);
+            for (int i=1;i<add.length;i++) {
+                boxed.splice(boxed.length(),0,new Doc("\n"));
+                boxed.splice(boxed.length(),0,styled(""+MARK,0,new Block(Doc.CHECK,0,false)));
+                boxed.splice(boxed.length(),0,new Doc(add[i]));
+            }
+            db.edit(few,add[0],boxed.body(),boxed.marks());
+            web.fault=(m,p)->m.equals("DELETE")?429:0;
+            check(!go());
+            web.fault=(m,p)->0;
+            web.later();
+            web.call("DELETE","blocks/"+web.live(at).get(add.length-1),"",null);
+            String kept=web.text(at);
+            go(); go();
+            same(web.text(at),kept);
+            check(db.list("",false,false).stream().anyMatch(n->n.body.equals(boxed.body()) && !n.remote.equals(at)));
+        }
+
+        // A title cleared in Notion before a new page was read back stays cleared
+        String cleared=note("Cleared\nmilk");
+        boolean[] posted={false};
+        web.fault=(m,p)->{ if (m.equals("POST") && p.equals("pages")) posted[0]=true; return posted[0] && m.equals("GET")?429:0; };
+        check(!go());
+        web.fault=(m,p)->0;
+        String blank=db.get(cleared).remote;
+        check(!blank.isEmpty());
+        web.later();
+        web.rename(blank,"");
+        go();
+        same(web.title(blank),"");
+
         // A write left unfinished by 0.6.0, which kept no trail, leaves both versions
         String older=note("Older\nrice");
         go();
@@ -873,11 +909,17 @@ public class Tests extends Activity {
             int stop=z.nextInt(6), how=z.nextInt(4);
             int[] writes={0};
             FakeNotion there=web;
+            String[] sure={whole(web,page),""};
             db.queueAll(false);
             Sync cut=new Sync(db,(m,p,t,b)->{
                 if (m.equals("GET") || p.equals("search")) return there.call(m,p,t,b);
                 int k=writes[0]++;
-                if (k<stop) return there.call(m,p,t,b);
+                if (k<stop) {
+                    Notion.Reply r=there.call(m,p,t,b);
+                    sure[0]=whole(there,page);
+                    return r;
+                }
+                if (k==stop) sure[1]=m+" "+Sync.plain(p);
                 if (k>stop) return new Notion.Reply(429,"");
                 if (how==0) return new Notion.Reply(429,"");
                 if (how==1) return new Notion.Reply(400,"");
@@ -889,30 +931,37 @@ public class Tests extends Activity {
             web.later();
             boolean done=db.get(id).state.equals(SENT);
             int change=z.nextInt(6);
+            String[] names={"Renamed","","Storm"};
             List<String> live=web.live(page), all=web.kids.get(page);
             String pick=live.get(z.nextInt(live.size())), was=web.types(page)+web.text(page);
             if (change==1) { String k=web.block(page,"paragraph:from Notion"); all.remove(k); all.add(z.nextInt(all.size()+1),k); }
             if (change==2) web.call("DELETE","blocks/"+pick,"",null);
             if (change==3) { all.remove(pick); all.add(z.nextInt(all.size()+1),pick); web.retype(page,web.live(page).indexOf(pick),web.text(page).isEmpty()?"":one(pick)); }
             if (change==4) web.retype(page,live.indexOf(pick),"from Notion");
-            if (change==5) web.rename(page,"Renamed");
+            if (change==5) web.rename(page,names[z.nextInt(3)]);
             String then=web.types(page)+web.text(page), title=web.title(page);
             if (z.nextBoolean()) db.queue(id,FakeNotion.PARENT,false);
             go(); go();
-            String at="storm "+seed+" stop="+stop+" how="+how+" change="+change+" done="+done+"\nbefore "+before.markdown()+"\nafter "+after.markdown()
+            String at="storm "+seed+" stop="+stop+" how="+how+" change="+change+" done="+done+" sure="+sure[0]+" next="+sure[1]+"\nbefore "+before.markdown()+"\nafter "+after.markdown()
                 +"\nwas "+was+"\nthen "+then+"\nnow "+web.types(page)+web.text(page);
             List<Note> notes=db.list("",false,false);
             boolean kept=notes.stream().anyMatch(n->n.body.equals(after.body()) && n.doc().marks().equals(after.marks()));
             // Once the write had arrived whole, a later edit in Notion simply replaces it on the phone
             if (!done && !kept) throw new AssertionError("phone text lost: "+at);
-            if ((change==1 || change==4 || change==3 && !then.equals(was)) && !then.equals(web.types(page)+web.text(page)))
+            // An edit that puts the page back to what was confirmed, or does what the next request would, looks like the write
+            boolean alike=(title+"|"+then).equals(sure[0]) || change==2 && sure[1].equals("DELETE blocks/"+pick);
+            if (change>0 && change<5 && !then.equals(was) && !alike && !then.equals(web.types(page)+web.text(page)))
                 throw new AssertionError("Notion edit lost: "+at);
-            if (change==5 && !web.title(page).equals(title)) throw new AssertionError("Notion title lost: "+at);
+            if (change==5 && !alike && !web.title(page).equals(title)) throw new AssertionError("Notion title lost: "+at);
             if (change==0 && notes.size()!=1) throw new AssertionError("doubled: "+at);
         }
         count++;
         db.configure("","");
         db.erase(db.list("",false,false).stream().map(n->n.id).collect(java.util.stream.Collectors.toList()));
+    }
+
+    private static String whole(FakeNotion web,String page) {
+        try { return web.title(page)+"|"+web.types(page)+web.text(page); } catch (JSONException e) { throw new AssertionError(e); }
     }
 
     private String one(String block) throws JSONException {
