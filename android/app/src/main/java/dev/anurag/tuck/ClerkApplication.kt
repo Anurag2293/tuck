@@ -8,6 +8,7 @@ import com.clerk.api.network.serialization.successOrNull
 import com.clerk.api.session.GetTokenOptions
 import com.clerk.api.session.fetchToken
 import java.io.IOException
+import java.net.ConnectException
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 import kotlinx.coroutines.Dispatchers
@@ -52,11 +53,12 @@ class ClerkApplication : Application(), Notes.AccountHost {
     }
 
     internal suspend fun request(owner: String, payload: JSONObject): Notion.Reply = withContext(Dispatchers.IO) {
-        if (withTimeoutOrNull(12000) { Clerk.isInitialized.first { it } } != true) throw IOException()
+        // ConnectException tells sync that nothing left the phone.
+        if (withTimeoutOrNull(12000) { Clerk.isInitialized.first { it } } != true) throw ConnectException()
         val session = Clerk.session
         if (session == null || Clerk.user?.id != owner) return@withContext Notion.Reply(401, "")
         val jwt = session.fetchToken(GetTokenOptions(template = "convex")).successOrNull()?.jwt
-            ?: throw IOException()
+            ?: throw ConnectException()
         val connection = URL("https://valuable-cobra-830.convex.site/tuck").openConnection() as HttpsURLConnection
         try {
             connection.instanceFollowRedirects = false
