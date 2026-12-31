@@ -6,8 +6,6 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.activity.compose.setContent
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -97,16 +95,6 @@ class AccountActivity : ComponentActivity() {
             secret = ""
         }
         fun refresh() = runAction { update(JSONObject().put("action", "status")) }
-        val importer = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            val data = result.data
-            if (result.resultCode == RESULT_FIRST_USER) message = "No usable connection in Tuck."
-            if (result.resultCode == RESULT_OK && data != null && linked == "" && Clerk.user?.id == owner) {
-                val parent = data.getStringExtra("parent") ?: return@rememberLauncherForActivityResult
-                val token = data.getStringExtra("token") ?: return@rememberLauncherForActivityResult
-                data.removeExtra("token")
-                runAction { update(JSONObject().put("action", "connect").put("parent", parent).put("token", token)) }
-            }
-        }
         LaunchedEffect(owner) { refresh() }
         Column(Modifier.verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text("Account & Notion", style = MaterialTheme.typography.headlineMedium)
@@ -114,15 +102,6 @@ class AccountActivity : ComponentActivity() {
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (message.isNotEmpty()) Text(message, color = MaterialTheme.colorScheme.error)
             if (linked == "") {
-                if (email.isNotBlank() && TransferActivity.trusted(packageManager, "dev.anurag.tuck")) {
-                    Button(enabled = !busy, onClick = {
-                        try {
-                            importer.launch(Intent().setClassName("dev.anurag.tuck", "dev.anurag.tuck.TransferActivity").putExtra("email", email))
-                        } catch (_: android.content.ActivityNotFoundException) {
-                            message = "Update the original Tuck app to import its connection."
-                        }
-                    }) { Text("Use connection from Tuck") }
-                }
                 Text("Connect the parent page shared with your dedicated Notion integration. Tuck encrypts the token on Convex.")
                 OutlinedTextField(page, { page = it }, label = { Text("Parent page URL or ID") }, singleLine = true)
                 OutlinedTextField(secret, { secret = it }, label = { Text("Notion connection token") },

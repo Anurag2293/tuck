@@ -8,20 +8,18 @@ if [[ -d /opt/homebrew/opt/openjdk@21 ]]; then
   export JAVA_HOME=/opt/homebrew/opt/openjdk@21
   export PATH="$JAVA_HOME/bin:$PATH"
 fi
-out=build/app
-sources=(src/*.java "$out/gen/dev/anurag/tuck/R.java")
-manifest=AndroidManifest.xml
-if [[ ${1:-} == test ]]; then
-  out=build/test
-  sources=(src/*.java tests/*.java "$out/gen/dev/anurag/tuck/R.java")
-  mkdir -p "$out"
-  manifest="$out/AndroidManifest.xml"
-  sed -e 's/package="dev.anurag.tuck"/package="dev.anurag.tuck.test"/' -e 's/dev.anurag.tuck.MainActivity/dev.anurag.tuck.Tests/' -e '/android.permission.INTERNET/d' -e 's|</application>|<activity android:name="dev.anurag.tuck.MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize"/><provider android:name="dev.anurag.tuck.Probe" android:authorities="dev.anurag.tuck.test.probe" android:exported="false"/></application>|' AndroidManifest.xml > "$manifest"
+if [[ ${1:-} != test ]]; then
+  export ANDROID_HOME="$sdk"
+  (cd android && gradle -q :app:assembleDebug)
+  echo android/app/build/outputs/apk/debug/app-debug.apk
+  exit
 fi
+out=build/test
+sources=(src/*.java tests/*.java "$out/gen/dev/anurag/tuck/R.java")
 rm -rf "$out/classes" "$out/dex" "$out/gen"
 mkdir -p "$out/classes" "$out/dex" "$out/gen"
 "$bt/aapt2" compile --dir res -o "$out/resources.zip"
-"$bt/aapt2" link -I "$jar" --manifest "$manifest" --min-sdk-version 30 --target-sdk-version 35 --version-code 6 --version-name 0.4.2 --custom-package dev.anurag.tuck --java "$out/gen" -o "$out/base.apk" "$out/resources.zip"
+"$bt/aapt2" link -I "$jar" --manifest tests/AndroidManifest.xml --min-sdk-version 30 --target-sdk-version 35 --custom-package dev.anurag.tuck --java "$out/gen" -o "$out/base.apk" "$out/resources.zip"
 javac --release 17 -classpath "$jar" -d "$out/classes" "${sources[@]}"
 "$bt/d8" --release --min-api 30 --lib "$jar" --output "$out/dex" "$out"/classes/dev/anurag/tuck/*.class
 zip -qj "$out/base.apk" "$out/dex/classes.dex"

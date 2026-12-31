@@ -12,7 +12,10 @@ A note holds up to 60,000 characters.
 ## Sync with Notion
 
 1. Create a dedicated **internal connection** in the [Notion developer portal](https://app.notion.com/developers/connections) with **Read content**, **Insert content** and **Update content**. Create a page for Tuck and give the connection access to that page only.
-2. In Notes, open ⋯, tap **Notion**, and enter the parent page link and the connection token. Keep the token out of code, chat and logs. Clear the clipboard after pasting.
+2. In Notes, open ⋯, tap **Account & Notion** and sign in with the same account as the [web app](web/README.md). If you already connected on the web, the connection is there. Otherwise enter the parent page link and the connection token. Keep the token out of code, chat and logs. Clear the clipboard after pasting.
+3. Tap **Open synced notes**.
+
+Without signing in, Tuck is a guest notebook on the phone. Synced notes are kept in a separate database for each account and parent page, and guest notes and drafts do not move into it. **Switch to guest notes** keeps you signed in. **Disconnect Notion** removes the connection for the account on Android and web, but does not revoke the token in Notion.
 
 Notes and the pages directly under that parent then stay the same on both sides. Tuck syncs when it opens, when you leave a note, after you tuck one, and about every hour in the background. **Sync now** is in the ⋯ menu.
 
@@ -26,7 +29,7 @@ A note being edited is left alone until you leave it. If Notion refuses access, 
 
 ## Storage and delivery
 
-Notes are plain text in private SQLite storage, with formatting kept in a separate column. Android backups are disabled. Clearing app data or uninstalling loses the local copies. Android Keystore protects the AES-GCM key for the Notion token.
+Notes are plain text in private SQLite storage, with formatting kept in a separate column. Android backups are disabled. Clearing app data or uninstalling loses the local copies. The [Convex backend](backend/README.md) keeps the Notion token encrypted and makes the Notion requests, so the token is not stored on the phone.
 
 Each note stores a hash of its page from the last time both sides agreed, which is how Tuck tells who changed what. Notion rounds edit times to the minute, so a recently edited page is read again later. Work waits for a connection and backs off on network errors and rate limits. If a new note's delivery ends without an answer, Tuck looks for it in Notion before sending it again.
 
@@ -34,7 +37,11 @@ Tuck uses the 2026-12-01 Notion API over HTTPS.
 
 ## Build and test
 
-Use JDK 21, Android SDK platform 35, build-tools 35.0.0 and zip. Set ANDROID_HOME outside the default Homebrew SDK location. Run `./build.sh` to produce a signed debug APK at `build/app/tuck.apk`. The script creates a local development signing key under the Android user directory. Keep it to install updates over this build.
+Use JDK 21, Gradle 8.14.3 and Android SDK platform 36.1. Set ANDROID_HOME outside the default Homebrew SDK location. Run `./build.sh` to produce a debug APK at `android/app/build/outputs/apk/debug/app-debug.apk`. The editor and sync engine are in `src/`, and sign-in is in `android/`.
+
+The application ID is `dev.anurag.tuck.account`. The build uses the Tuck Clerk development instance, the convex JWT template and the local Android debug signing certificate. Register the fingerprint of any other signing key and its redirect URL, `clerk://dev.anurag.tuck.account.oauth`, in Clerk. Native Google One Tap needs a Google Web client. Email sign-in works without one.
+
+The tests also need platform 35, build-tools 35.0.0 and zip. They build the editor and sync engine as a small separate app without sign-in, signed with a key the script creates under the Android user directory.
 
 With an unlocked English Android 15 emulator, software keyboard enabled, adb on PATH and Python 3 available, run `./test.sh emulator-5584` with your emulator serial. Add a directory to keep screenshots. This installs and clears only the separate test package, which has no internet permission. It checks the document model, database upgrade, editor and two-way sync (against `tests/FakeNotion.java`) on the device, then walks through the UI. It takes about a minute.
 
