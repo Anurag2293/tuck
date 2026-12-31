@@ -32,6 +32,7 @@ public class Tests extends Activity {
                 notion();
                 storage();
                 sync();
+                storms(300);
                 FutureTask<Void> ui=new FutureTask<>(()->{ editor(); return null; });
                 runOnUiThread(ui);
                 ui.get();
@@ -637,20 +638,39 @@ public class Tests extends Activity {
         same(web.types(turned),"paragraph|callout|paragraph");
         having("Turned\noat milk\neggs");
 
-        // A write left unfinished by the version before is finished after the update
-        String older=note("Older\nrice");
+        // And moving a block that the unfinished write added
+        String queue=note("Queue\nmilk");
         go();
-        Doc rice=db.get(older).doc();
-        rice.splice(rice.lines().get(1).start,0,styled(""+MARK,0,new Block(Doc.CHECK,0,false)));
-        db.edit(older,"Older",rice.body(),rice.marks());
+        String queued=db.get(queue).remote;
+        Doc boxes=new Doc("Queue\nmilk\neggs");
+        for (int at:new int[]{11,6}) boxes.splice(at,0,styled(""+MARK,0,new Block(Doc.CHECK,0,false)));
+        db.edit(queue,"Queue",boxes.body(),boxes.marks());
         web.fault=(m,p)->m.equals("DELETE")?429:0;
         check(!go());
         web.fault=(m,p)->0;
-        same(web.types(db.get(older).remote),"paragraph|to_do|paragraph");
-        db.getWritableDatabase().execSQL("UPDATE notes SET trail=? WHERE id=?",new Object[]{Sync.LEGACY,older});
-        check(go());
-        same(web.types(db.get(older).remote),"paragraph|to_do");
-        same(db.list("Older",false,false).size(),1);
+        same(web.text(queued),"Queue|milk|eggs|milk");
+        web.later();
+        String eggs=web.live(queued).get(2);
+        web.kids.get(queued).remove(eggs);
+        web.kids.get(queued).add(1,eggs);
+        web.retype(queued,0,"Queue");
+        go();
+        same(web.text(queued),"Queue|eggs|milk|milk");
+        having("Queue\nmilk\neggs");
+
+        // A write left unfinished by 0.6.0, which kept no trail, leaves both versions
+        String older=note("Older\nrice");
+        go();
+        edit(older,"Older\nbrown rice");
+        web.fault=(m,p)->m.equals("PATCH")?429:0;
+        check(!go());
+        web.fault=(m,p)->0;
+        db.getWritableDatabase().execSQL("UPDATE notes SET trail='',mine=1 WHERE id=?",new Object[]{older});
+        web.later();
+        web.block(db.get(older).remote,"callout:receipts");
+        go();
+        same(web.text(db.get(older).remote),"Older|rice|receipts");
+        having("Older\nbrown rice");
 
         // Two writes colliding in Notion is not a problem with the connection
         String clash=note("Clash");
@@ -741,6 +761,14 @@ public class Tests extends Activity {
         go();
         same(db.get(bareNote).state,Notes.CHECK);
         same(db.at(bare).body,"Bare");
+        String unnamed=web.write("","paragraph:Untitled");
+        String literal=note("Untitled");
+        web.fault=(m,p)->{ if (m.equals("POST") && p.equals("pages")) throw new IOException(); return 0; };
+        go();
+        web.fault=(m,p)->0;
+        go();
+        same(db.get(literal).state,Notes.CHECK);
+        same(db.at(unnamed).body,"Untitled");
 
         // A note that did arrive is still recognized, blank lines, code and lists included
         Doc rich=new Doc("Arrived\n\none\ntwo\nitem\ninner\n\nend");
@@ -804,6 +832,93 @@ public class Tests extends Activity {
         same(web.calls.size(),0);
         same(db.trouble(),"");
         db.erase(db.list("",false,false).stream().map(n->n.id).toList());
+    }
+
+    private Doc lines(Random z,String title,List<String> words) {
+        int[] kinds={0,0,0,Doc.CHECK,HEAD2,QUOTE};
+        Doc d=new Doc(title);
+        for (String w:words) {
+            int kind=kinds[z.nextInt(kinds.length)];
+            d.splice(d.length(),0,new Doc("\n"));
+            if (kind!=0) d.splice(d.length(),0,styled(""+MARK,0,new Block(kind,0,false)));
+            d.splice(d.length(),0,new Doc(w));
+        }
+        return d;
+    }
+
+    /** Stops writes at random points, edits the page in Notion or not, and tries again. Nothing may be lost or doubled. */
+    void storms(int runs) throws Exception {
+        db.configure(FakeNotion.PARENT,"dummy");
+        String[] some={"milk","eggs","rice","","tea"};
+        for (int seed=0;seed<runs;seed++) {
+            Random z=new Random(seed);
+            db.erase(db.list("",false,false).stream().map(n->n.id).collect(java.util.stream.Collectors.toList()));
+            web=new FakeNotion();
+            web.next=1000*(seed+100);
+            List<String> words=new ArrayList<>();
+            for (int i=z.nextInt(6);i>=0;i--) words.add(some[z.nextInt(some.length)]);
+            Doc before=lines(z,"Storm",words);
+            String id=UUID.randomUUID().toString();
+            db.save(id,"Storm",before.body(),before.marks());
+            db.tuck(id,FakeNotion.PARENT);
+            check(go());
+            String page=db.get(id).remote;
+            for (int i=z.nextInt(3);i>=0;i--) {
+                if (z.nextBoolean() && words.size()>1) words.remove(z.nextInt(words.size()));
+                else words.add(z.nextInt(words.size()+1),z.nextBoolean()?"new"+i:some[z.nextInt(some.length)]);
+            }
+            Doc after=lines(z,z.nextInt(4)==0?"Storm two":"Storm",words);
+            db.edit(id,Doc.title(after.body()),after.body(),after.marks());
+            // The write numbered stop is refused, lost on the way there or lost on the way back
+            int stop=z.nextInt(6), how=z.nextInt(4);
+            int[] writes={0};
+            FakeNotion there=web;
+            db.queueAll(false);
+            Sync cut=new Sync(db,(m,p,t,b)->{
+                if (m.equals("GET") || p.equals("search")) return there.call(m,p,t,b);
+                int k=writes[0]++;
+                if (k<stop) return there.call(m,p,t,b);
+                if (k>stop) return new Notion.Reply(429,"");
+                if (how==0) return new Notion.Reply(429,"");
+                if (how==1) return new Notion.Reply(400,"");
+                if (how==2) there.call(m,p,t,b);
+                throw new IOException();
+            },()->true);
+            cut.gap=0;
+            cut.run();
+            web.later();
+            boolean done=db.get(id).state.equals(SENT);
+            int change=z.nextInt(6);
+            List<String> live=web.live(page), all=web.kids.get(page);
+            String pick=live.get(z.nextInt(live.size())), was=web.types(page)+web.text(page);
+            if (change==1) { String k=web.block(page,"paragraph:from Notion"); all.remove(k); all.add(z.nextInt(all.size()+1),k); }
+            if (change==2) web.call("DELETE","blocks/"+pick,"",null);
+            if (change==3) { all.remove(pick); all.add(z.nextInt(all.size()+1),pick); web.retype(page,web.live(page).indexOf(pick),web.text(page).isEmpty()?"":one(pick)); }
+            if (change==4) web.retype(page,live.indexOf(pick),"from Notion");
+            if (change==5) web.rename(page,"Renamed");
+            String then=web.types(page)+web.text(page), title=web.title(page);
+            if (z.nextBoolean()) db.queue(id,FakeNotion.PARENT,false);
+            go(); go();
+            String at="storm "+seed+" stop="+stop+" how="+how+" change="+change+" done="+done+"\nbefore "+before.markdown()+"\nafter "+after.markdown()
+                +"\nwas "+was+"\nthen "+then+"\nnow "+web.types(page)+web.text(page);
+            List<Note> notes=db.list("",false,false);
+            boolean kept=notes.stream().anyMatch(n->n.body.equals(after.body()) && n.doc().marks().equals(after.marks()));
+            // Once the write had arrived whole, a later edit in Notion simply replaces it on the phone
+            if (!done && !kept) throw new AssertionError("phone text lost: "+at);
+            if ((change==1 || change==4 || change==3 && !then.equals(was)) && !then.equals(web.types(page)+web.text(page)))
+                throw new AssertionError("Notion edit lost: "+at);
+            if (change==5 && !web.title(page).equals(title)) throw new AssertionError("Notion title lost: "+at);
+            if (change==0 && notes.size()!=1) throw new AssertionError("doubled: "+at);
+        }
+        count++;
+        db.configure("","");
+        db.erase(db.list("",false,false).stream().map(n->n.id).collect(java.util.stream.Collectors.toList()));
+    }
+
+    private String one(String block) throws JSONException {
+        JSONObject o=web.all.get(block);
+        JSONArray r=o.getJSONObject(o.getString("type")).getJSONArray("rich_text");
+        return r.length()==0?"":r.getJSONObject(0).getJSONObject("text").getString("content");
     }
 
     Editor e;
