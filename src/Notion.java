@@ -150,7 +150,10 @@ final class Notion {
             int code = c.getResponseCode();
             if (code < 200 || code >= 300) return new Reply(code,"");
             try (InputStream in = c.getInputStream()) {
-                return new Reply(code,new String(in.readAllBytes(),StandardCharsets.UTF_8));
+                ByteArrayOutputStream all = new ByteArrayOutputStream();
+                byte[] part = new byte[8192];
+                for (int n; (n = in.read(part)) > 0;) all.write(part,0,n);
+                return new Reply(code,new String(all.toByteArray(),StandardCharsets.UTF_8));
             }
         } finally { c.disconnect(); }
     }

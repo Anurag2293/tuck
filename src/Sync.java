@@ -40,6 +40,7 @@ final class Sync {
     final BooleanSupplier live;
     long gap=350;
     private String token, parent;
+    private boolean wrote;
 
     Sync(Notes notes,Notion.Transport wire,BooleanSupplier live) { this.notes=notes; this.wire=wire; this.live=live; }
 
@@ -69,7 +70,12 @@ final class Sync {
     private JSONObject ask(String method,String path,JSONObject body) throws IOException, JSONException {
         if (!live.getAsBoolean()) throw new Halt();
         try { Thread.sleep(gap); } catch (InterruptedException e) { throw new Halt(); }
-        Notion.Reply r=wire.call(method,path,token,body==null?null:Notion.bytes(body));
+        Notion.Reply r;
+        try { r=wire.call(method,path,token,body==null?null:Notion.bytes(body)); }
+        catch (UnknownHostException | ConnectException e) { throw e; }
+        catch (IOException e) { wrote|=!method.equals("GET"); throw e; }
+        // Only a clear refusal means that nothing changed in Notion.
+        if (!method.equals("GET") && (r.code<400 || r.code>=500 && r.code!=529)) wrote=true;
         if (r.code>=200 && r.code<300) return new JSONObject(r.body);
         String need=method.equals("GET")?"Read content":method.equals("POST")?"Insert content":"Update content";
         throw new Refused(r.code,r.code==401?"Notion didn’t accept the token. Enter it again."
@@ -122,8 +128,8 @@ final class Sync {
             r.body.splice(r.body.length(),0,piece);
             first=false;
         }
-        if (r.body.length()>Editor.LIMIT-200) {
-            r.body=r.body.slice(0,Editor.LIMIT-200);
+        if (r.body.length()>Editor.LIMIT) {
+            r.body=r.body.slice(0,Editor.LIMIT);
             r.partial=true;
         }
         r.doc=r.body;
@@ -134,6 +140,10 @@ final class Sync {
             if (!r.tops.isEmpty()) {
                 r.doc.splice(r.doc.length(),0,new Doc("\n"));
                 r.doc.splice(r.doc.length(),0,r.body);
+            }
+            if (r.doc.length()>Editor.LIMIT) {
+                r.doc=r.doc.slice(0,Editor.LIMIT);
+                r.partial=true;
             }
         }
         r.hash=hash(r,r.body);
@@ -232,6 +242,7 @@ final class Sync {
         for (Note n;(n=notes.next())!=null;) {
             if (!notes.transition(n.id,QUEUED,SENDING,parent)) continue;
             String state;
+            wrote=false;
             try {
                 if (n.remote.isEmpty()) create(n); else update(n);
                 continue;
@@ -245,6 +256,7 @@ final class Sync {
             } catch (IOException | JSONException e) {
                 state=notes.get(n.id).remote.isEmpty()?CHECK:QUEUED;
             }
+            if (!wrote && !n.mine) notes.mine(n.id,false);
             notes.failed(n,state);
             if (state.equals(QUEUED)) return false;
         }
@@ -278,7 +290,7 @@ final class Sync {
         }
         boolean moved=n.base.isEmpty()?!same(n,r):!n.base.equals(r.hash);
         if (!n.mine && (moved || r.partial)) { meet(n,r); return; }
-        notes.mine(n.id);
+        notes.mine(n.id,true);
         Doc doc=n.doc(), body=doc;
         String title=n.title.trim();
         if (n.split) {
@@ -321,6 +333,11 @@ final class Sync {
 
     private static boolean fits(Top t,List<String> want,int at,int end) {
         return !t.same.isEmpty() && at>=0 && at+t.same.size()<=end && want.subList(at,at+t.same.size()).equals(t.same);
+    }
+
+    /** Whether a page holds what sending the note would have made. */
+    static boolean sends(Doc note,Doc page) throws JSONException {
+        return Notion.tops(note).toString().equals(Notion.tops(page).toString());
     }
 
     private static boolean same(Note n,Remote r) {

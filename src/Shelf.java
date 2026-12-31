@@ -8,6 +8,7 @@ import android.widget.*;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
+import java.util.stream.Collectors;
 import static dev.anurag.tuck.Notes.*;
 
 /** Every note by day, with search, selection and trash. */
@@ -125,11 +126,11 @@ final class Shelf extends LinearLayout {
             top.addView(skin.icon(R.drawable.ic_trash,"Delete forever",skin.accent,()->erase(ids)));
             return;
         }
-        List<Note> chosen=notes.stream().filter(n->picked.contains(n.id)).toList();
+        List<Note> chosen=notes.stream().filter(n->picked.contains(n.id)).collect(Collectors.toList());
         boolean pin=chosen.stream().anyMatch(n->!n.pinned);
         top.addView(skin.icon(R.drawable.ic_pin,pin?"Pin":"Unpin",skin.ink,()->act(()->app.notes.pin(ids,pin))));
         top.addView(skin.icon(R.drawable.ic_share,"Share",skin.ink,()->{
-            app.panels.share(String.join("\n\n",chosen.stream().map(n->n.doc().plain()).toList()));
+            app.panels.share(String.join("\n\n",chosen.stream().map(n->n.doc().plain()).collect(Collectors.toList())));
             unpick();
         }));
         top.addView(skin.icon(R.drawable.ic_trash,"Delete",skin.accent,()->{
@@ -138,7 +139,7 @@ final class Shelf extends LinearLayout {
         }));
     }
 
-    private static List<String> ids(List<Note> list) { return list.stream().map(n->n.id).toList(); }
+    private static List<String> ids(List<Note> list) { return list.stream().map(n->n.id).collect(Collectors.toList()); }
 
     private void act(Runnable change) {
         unpick();

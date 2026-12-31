@@ -64,7 +64,9 @@ export function encode(nodes: Node[]): BlockObjectRequest[] {
       for (const m of part.marks ?? []) {
         if (m.type === "link" && /^(https?:\/\/|mailto:)/i.test(m.attrs?.href))
           link = { url: m.attrs?.href };
-        else if (["bold", "italic", "strike", "code"].includes(m.type))
+        else if (
+          ["bold", "italic", "underline", "strike", "code"].includes(m.type)
+        )
           annotations[m.type === "strike" ? "strikethrough" : m.type] = true;
         else throw Error("unsupported");
       }
@@ -115,7 +117,10 @@ export function decode(blocks: BlockObjectResponse[], title: string) {
       if (r.type !== "text") locked = true;
       const marks = [];
       for (const [key, on] of Object.entries(r.annotations))
-        if (on && ["bold", "italic", "strikethrough", "code"].includes(key))
+        if (
+          on &&
+          ["bold", "italic", "underline", "strikethrough", "code"].includes(key)
+        )
           marks.push({ type: key === "strikethrough" ? "strike" : key });
       if (r.href && /^(https?:\/\/|mailto:)/i.test(r.href))
         marks.push({ type: "link", attrs: { href: r.href } });

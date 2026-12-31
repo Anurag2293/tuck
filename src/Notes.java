@@ -245,7 +245,7 @@ final class Notes extends SQLiteOpenHelper {
 
     void link(String id,String remote) { run("UPDATE notes SET remote=?,mine=1 WHERE id=?",remote,id); }
 
-    void mine(String id) { run("UPDATE notes SET mine=1 WHERE id=?",id); }
+    void mine(String id,boolean on) { run("UPDATE notes SET mine=? WHERE id=?",on ? 1 : 0,id); }
 
     void gone(String id,int value) { run("UPDATE notes SET gone=? WHERE id=?",value,id); }
 
@@ -299,7 +299,7 @@ final class Notes extends SQLiteOpenHelper {
             Doc doc = r.doc;
             boolean split = r.split, renamed = false;
             String old = n.title.trim();
-            if (split && !copy && !n.split && !r.partial && !old.isEmpty() && Doc.title(r.body.body()).trim().equals(old)) {
+            if (split && !copy && !n.split && !r.partial && !old.isEmpty() && r.body.body().trim().split("\n",2)[0].trim().equals(old)) {
                 doc = r.body.copy();
                 int at = doc.text.indexOf(old);
                 doc.splice(at,doc.lineEnd(at)-at,new Doc(r.title));
@@ -315,15 +315,15 @@ final class Notes extends SQLiteOpenHelper {
     }
 
     /** A page Tuck has no link to: either a note whose delivery was never confirmed, or a new page made in Notion. */
-    void adopt(Sync.Remote r) {
+    void adopt(Sync.Remote r) throws org.json.JSONException {
         String body = r.doc.body();
-        Note n = only(query("SELECT * FROM notes WHERE remote='' AND deleted=0 AND state<>? AND body=? LIMIT 1",DRAFT,body));
-        if (n != null && !held(n.id)) {
+        for (Note n : query("SELECT * FROM notes WHERE remote='' AND deleted=0 AND state IN (?,?) AND body=?",CHECK,SENT,body)) {
+            if (r.partial || !Sync.sends(n.doc(),r.doc)) continue;
+            if (held(n.id)) return;
             run("UPDATE notes SET remote=? WHERE id=?",r.id,n.id);
             agree(n,r);
             return;
         }
-        if (n != null) return;
         run("INSERT INTO notes(id,title,body,state,page,updated,marks,created,rev,sent,remote,base,seen,checked,split,partial) " +
             "VALUES(?,?,?,?,?,?,?,?,1,1,?,?,?,?,?,?)",UUID.randomUUID().toString(),Doc.title(body),body,SENT,vault.page(),
             Sync.time(r.edited),r.doc.marks(),r.created,r.id,r.hash,r.edited,System.currentTimeMillis(),r.split ? 1 : 0,r.partial ? 1 : 0);

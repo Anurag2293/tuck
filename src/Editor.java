@@ -316,7 +316,7 @@ final class Editor extends EditText {
     private void remember(String ins,int del) {
         long now=android.os.SystemClock.uptimeMillis();
         int kind=ins==null?0:del>0 && ins.isEmpty()?2:1;
-        boolean same=present.doc.text.compareTo(doc.text)==0 && Arrays.equals(present.doc.flags,doc.flags)
+        boolean same=present.doc.text.toString().contentEquals(doc.text) && Arrays.equals(present.doc.flags,doc.flags)
             && Arrays.equals(present.doc.extra,doc.extra);
         if (same) return;
         boolean join=kind!=0 && kind==lastKind && now-lastEdit<1000 && !ins.contains("\n")

@@ -485,6 +485,56 @@ public class Tests extends Activity {
         same(web.text(halfPage),"Busier|a|b");
         same(db.list("Bus",false,false).size(),1);
 
+        // A write Notion turned away is not a write: an edit made there in the meantime is kept
+        String calm=note("Calm\nold");
+        go();
+        String calmPage=db.get(calm).remote;
+        edit(calm,"Calm\nphone");
+        web.fault=(m,p)->m.equals("PATCH")?429:0;
+        check(!go());
+        web.fault=(m,p)->0;
+        web.later();
+        web.retype(calmPage,1,"notion");
+        go();
+        same(db.get(calm).body,"Calm\nnotion");
+        same(web.text(calmPage),"Calm|notion");
+        having("Calm\nphone");
+
+        // A page with the same words but other formatting is not the note that went missing
+        String twinPage=web.write("Alike","to_do:Alike");
+        String alike=note("Alike");
+        web.fault=(m,p)->{ if (m.equals("POST") && p.equals("pages")) throw new IOException(); return 0; };
+        go();
+        web.fault=(m,p)->0;
+        go();
+        same(db.get(alike).state,Notes.CHECK);
+        same(db.list("Alike",false,false).size(),2);
+        db.getWritableDatabase().execSQL("UPDATE notes SET checked=0 WHERE id=?",new Object[]{alike});
+        go();
+        check(db.get(alike).state.equals(SENT) && !db.get(alike).remote.equals(twinPage));
+
+        // Renaming a page keeps all of a first line that was too long for the title
+        String line="Long "+"x".repeat(90)+" https://example.com/end";
+        String wordy=note(line+"\nrest");
+        go();
+        web.later();
+        web.rename(db.get(wordy).remote,"Short");
+        go(); go();
+        same(db.get(wordy).body,"Short\n"+line+"\nrest");
+        same(web.title(db.get(wordy).remote),"Short");
+        same(web.text(db.get(wordy).remote),line+"|rest");
+
+        // A note close to the limit stays whole and editable
+        String full="Full\n"+"y".repeat(Editor.LIMIT-10);
+        String vast=note(full);
+        go();
+        check(!db.get(vast).partial);
+        edit(vast,full+"z");
+        go(); go();
+        same(having(full+"z").id,vast);
+        same(web.text(db.get(vast).remote),(full+"z").replace('\n','|'));
+        same(db.list("yyyy",false,false).size(),1);
+
         // Long notes and long lists
         String big=note("l\n".repeat(249)+"l");
         for (int i=0;i<110;i++) web.write("n"+i,"paragraph:n"+i);

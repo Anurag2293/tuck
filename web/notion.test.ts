@@ -142,3 +142,27 @@ test("all four heading levels survive a round trip through Notion", () => {
   assert.equal(locked, false);
   assert.deepEqual(doc.content, nodes);
 });
+test("underlined text can be saved and comes back underlined", () => {
+  const nodes = [
+    {
+      type: "paragraph",
+      attrs: undefined,
+      content: [
+        { type: "text", text: "Read this", marks: [{ type: "underline" }] },
+      ],
+    },
+  ];
+  const [block] = encode(nodes) as unknown as {
+    type: string;
+    paragraph: { rich_text: { annotations: object }[] };
+  }[];
+  const [{ annotations }] = block.paragraph.rich_text;
+  assert.deepEqual(annotations, { underline: true });
+  const remote = {
+    type: "paragraph",
+    paragraph: {
+      rich_text: [{ type: "text", plain_text: "Read this", annotations }],
+    },
+  };
+  assert.deepEqual(decode([remote] as never, "Read this").doc.content, nodes);
+});
