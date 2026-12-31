@@ -15,7 +15,7 @@ A note holds up to 60,000 characters.
 2. In Notes, open ⋯, tap **Account & Notion** and sign in with the same account as the [web app](web/README.md). If you already connected on the web, the connection is there. Otherwise enter the parent page link and the connection token. Keep the token out of code, chat and logs. Clear the clipboard after pasting.
 3. Tap **Open synced notes**.
 
-Without signing in, Tuck is a guest notebook on the phone. Synced notes are kept in a separate database for each account and parent page, and guest notes and drafts do not move into it. **Switch to guest notes** keeps you signed in. **Disconnect Notion** removes the connection for the account on Android and web, but does not revoke the token in Notion.
+Without signing in, Tuck is a guest notebook on the phone. Synced notes also open and save without a network. They are kept in a separate database for each account and parent page, and guest notes and drafts do not move into it. **Switch to guest notes** keeps you signed in. **Disconnect Notion** removes the connection for the account on Android and web, but does not revoke the token in Notion.
 
 Notes and the pages directly under that parent then stay the same on both sides. Tuck syncs when it opens, when you leave a note, after you tuck one, and about every hour in the background. **Sync now** is in the ⋯ menu.
 

@@ -41,7 +41,9 @@ class ClerkApplication : Application(), Notes.AccountHost {
 
     override fun notebook(): String {
         val book = profile.getString("book", "").orEmpty()
-        return if (Clerk.user?.id == book.substringBefore(':')) book else ""
+        // Clerk only knows the user after a network call. Until then, offline and in background sync, keep the chosen notebook.
+        val user = Clerk.user?.id ?: return book
+        return if (user == book.substringBefore(':')) book else ""
     }
 
     fun select(book: String) {

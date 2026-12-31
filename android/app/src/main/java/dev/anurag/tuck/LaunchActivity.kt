@@ -1,6 +1,7 @@
 package dev.anurag.tuck
 
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
@@ -15,8 +16,9 @@ class LaunchActivity : ComponentActivity() {
         lifecycleScope.launch {
             val book = getSharedPreferences("account", MODE_PRIVATE).getString("book", "").orEmpty()
             if (book.isNotEmpty()) {
-                withTimeoutOrNull(8000) { Clerk.userFlow.first { it != null } }
-                if (Clerk.user?.id != book.substringBefore(':')) {
+                val online = getSystemService(ConnectivityManager::class.java).activeNetwork != null
+                if (online) withTimeoutOrNull(3000) { Clerk.userFlow.first { it != null } }
+                if (Clerk.isInitialized.value && Clerk.user?.id != book.substringBefore(':')) {
                     startActivity(Intent(this@LaunchActivity, AccountActivity::class.java))
                     finish()
                     return@launch
