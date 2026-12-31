@@ -44,9 +44,9 @@ export function encode(nodes: Node[]): BlockObjectRequest[] {
         ]);
       });
     if (n.type === "blockquote") {
-      if (n.content?.length !== 1 || n.content[0].type !== "paragraph")
+      if (!n.content?.length || n.content.some((p) => p.type !== "paragraph"))
         throw Error("unsupported");
-      n = { ...n.content[0], type: "quote" };
+      return encode(n.content.map((p) => ({ ...p, type: "quote" })));
     }
     const kind =
       n.type === "heading"

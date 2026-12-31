@@ -16,7 +16,7 @@ final class Sync {
     static final class Refused extends IOException {
         final int code;
         Refused(int code,String help) { super(help); this.code=code; }
-        boolean later() { return code==429 || code>=500; }
+        boolean later() { return code==409 || code==429 || code>=500; }
     }
 
     private static final class Halt extends ConnectException {}
@@ -249,7 +249,7 @@ final class Sync {
             } catch (Refused e) {
                 boolean known=!notes.get(n.id).remote.isEmpty();
                 if (e.code==401 || e.code==403) notes.trouble(e.getMessage());
-                state=e.code==429 || e.code==529?QUEUED:e.code==401 || e.code==403 || e.code==404?AUTH
+                state=e.code==409 || e.code==429 || e.code==529?QUEUED:e.code==401 || e.code==403 || e.code==404?AUTH
                     :e.code==400 || e.code==413?FAILED:known?QUEUED:CHECK;
             } catch (UnknownHostException | ConnectException e) {
                 state=QUEUED;
@@ -349,7 +349,7 @@ final class Sync {
     /** The page differs from what both sides last agreed on. */
     private void meet(Note n,Remote r) {
         if (same(n,r)) notes.agree(n,r);
-        else notes.take(n,r,n.rev!=n.sent);
+        else notes.take(n,r,n.rev!=n.sent || n.state.equals(FAILED));
     }
 
     private void look(Note n,Remote r) {
@@ -387,7 +387,8 @@ final class Sync {
                 notes.revive(n.id);
                 n=notes.at(id);
             }
-            if (notes.held(n.id) || settled(n,e.getValue())) continue;
+            // A page Tuck is halfway through writing is not a change made in Notion.
+            if (n.mine || notes.held(n.id) || settled(n,e.getValue())) continue;
             Remote r=fetch(id);
             if (!r.trashed) look(n,r);
         }
@@ -397,7 +398,7 @@ final class Sync {
                 Remote r=head(n.remote);
                 if (r.trashed) {
                     if (n.rev!=n.sent) notes.unlink(n.id); else notes.binned(n.id);
-                } else if (!settled(n,r.edited)) look(n,fill(r));
+                } else if (!n.mine && !settled(n,r.edited)) look(n,fill(r));
             } catch (Refused e) {
                 if (e.code!=404) throw e;
                 notes.checked(n.id,"missing");

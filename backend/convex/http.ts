@@ -82,7 +82,8 @@ http.route({
       return json(
         row ? { connected: true, parent: row.parent } : { connected: false },
       );
-    if (!row || data.parent !== row.parent) return json({}, 409);
+    if (!row || data.parent !== row.parent)
+      return json({ connected: false }, 409);
     const { method, path, body } = data;
     if (
       data.action !== "request" ||

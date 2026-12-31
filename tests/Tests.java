@@ -478,12 +478,47 @@ public class Tests extends Activity {
         web.fault=(m,p)->m.equals("PATCH") && p.contains("children")?502:0;
         check(!go());
         edit(busy,"Busier\na\nb");
+        web.later();
         web.fault=(m,p)->m.equals("PATCH") && p.contains("children")?502:0;
         check(!go());
         web.fault=(m,p)->0;
         check(go());
         same(web.text(halfPage),"Busier|a|b");
         same(db.list("Bus",false,false).size(),1);
+
+        // The same when Notion refuses the rest for good: the phone's text stays
+        edit(busy,"Busiest\na\nb\nc");
+        web.later();
+        web.fault=(m,p)->m.equals("PATCH") && p.contains("children")?400:0;
+        go();
+        web.fault=(m,p)->0;
+        same(db.get(busy).body,"Busiest\na\nb\nc");
+        edit(busy,"Busiest\na\nb\nc!");
+        go();
+        same(web.text(halfPage),"Busiest|a|b|c!");
+        same(db.list("Bus",false,false).size(),1);
+
+        // A refused edit is kept when the page changes in Notion
+        edit(busy,"Busiest\na\nb\nphone");
+        web.fault=(m,p)->m.equals("PATCH")?400:0;
+        go();
+        same(db.get(busy).state,FAILED);
+        web.fault=(m,p)->0;
+        web.later();
+        web.retype(halfPage,3,"notion");
+        go();
+        same(db.get(busy).body,"Busiest\na\nb\nnotion");
+        having("Busiest\na\nb\nphone");
+
+        // Two writes colliding in Notion is not a problem with the connection
+        String clash=note("Clash");
+        web.fault=(m,p)->m.equals("POST") && p.equals("pages")?409:0;
+        check(!go());
+        same(db.get(clash).state,QUEUED);
+        same(db.trouble(),"");
+        web.fault=(m,p)->0;
+        check(go());
+        same(db.get(clash).state,SENT);
 
         // A write Notion turned away is not a write: an edit made there in the meantime is kept
         String calm=note("Calm\nold");

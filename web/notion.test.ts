@@ -166,3 +166,22 @@ test("underlined text can be saved and comes back underlined", () => {
   };
   assert.deepEqual(decode([remote] as never, "Read this").doc.content, nodes);
 });
+test("a quote with several lines is saved as one quote block per line", () => {
+  const line = (text: string) => ({
+    type: "paragraph",
+    content: [{ type: "text", text }],
+  });
+  const blocks = encode([
+    { type: "blockquote", content: [line("First"), line("Second")] },
+  ]) as unknown as {
+    type: string;
+    quote: { rich_text: { text: { content: string } }[] };
+  }[];
+  assert.deepEqual(
+    blocks.map((b) => [b.type, b.quote.rich_text[0].text.content]),
+    [
+      ["quote", "First"],
+      ["quote", "Second"],
+    ],
+  );
+});

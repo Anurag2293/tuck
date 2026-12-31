@@ -30,7 +30,8 @@ class ClerkApplication : Application(), Notes.AccountHost {
                     .put("parent", book.substringAfter(':')).put("method", method).put("path", path)
                 if (body != null) payload.put("body", body.decodeToString())
                 val reply = request(owner, payload)
-                if (reply.code == 409) Notion.Reply(401, "") else reply
+                // Notion also answers 409 when two writes collide. Only this body means the account is not connected.
+                if (reply.code == 409 && reply.body.contains("\"connected\":false")) Notion.Reply(401, "") else reply
             }
         }
     }
@@ -67,7 +68,8 @@ class ClerkApplication : Application(), Notes.AccountHost {
             connection.doOutput = true
             connection.outputStream.use { it.write(payload.toString().encodeToByteArray()) }
             val status = connection.responseCode
-            val result = if (status in 200..299) connection.inputStream.bufferedReader().use { it.readText() } else ""
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val result = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
             Notion.Reply(status, result)
         } finally {
             connection.disconnect()
