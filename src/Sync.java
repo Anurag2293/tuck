@@ -345,9 +345,15 @@ final class Sync {
         return !t.same.isEmpty() && at>=0 && at+t.same.size()<=end && want.subList(at,at+t.same.size()).equals(t.same);
     }
 
-    /** Whether a page holds what sending the note would have made. */
-    static boolean sends(Doc note,Doc page) throws JSONException {
-        return Notion.tops(note).toString().equals(Notion.tops(page).toString());
+    /** Whether a page holds, block for block, what sending the note would have made. */
+    static boolean sends(Doc note,Remote page) throws JSONException {
+        List<String> want=new ArrayList<>(), have=new ArrayList<>();
+        for (JSONObject o:Notion.tops(note)) want.add(o.toString());
+        for (Top t:page.tops) {
+            if (t.same.isEmpty()) have.add(Notion.tops(new Doc("")).get(0).toString());
+            have.addAll(t.same);
+        }
+        return want.equals(have);
     }
 
     private static boolean same(Note n,Remote r) {

@@ -324,7 +324,7 @@ final class Notes extends SQLiteOpenHelper {
     void adopt(Sync.Remote r) throws org.json.JSONException {
         String body = r.doc.body();
         for (Note n : query("SELECT * FROM notes WHERE remote='' AND deleted=0 AND state IN (?,?) AND body=?",CHECK,SENT,body)) {
-            if (r.partial || r.split || !Sync.sends(n.doc(),r.body)) continue;
+            if (r.partial || r.split || !Sync.sends(n.doc(),r)) continue;
             if (held(n.id)) return;
             run("UPDATE notes SET remote=? WHERE id=?",r.id,n.id);
             agree(n,r);

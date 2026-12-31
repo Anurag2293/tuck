@@ -30,7 +30,8 @@ class ClerkApplication : Application(), Notes.AccountHost {
                 val payload = JSONObject().put("action", "request")
                     .put("parent", book.substringAfter(':')).put("method", method).put("path", path)
                 if (body != null) payload.put("body", body.decodeToString())
-                val reply = request(owner, payload)
+                // Outlast Notion's own 60 seconds, so that a slow write has ended before its page is read again.
+                val reply = request(owner, payload, 70000)
                 // Notion also answers 409 when two writes collide. Only this body means the account is not connected.
                 if (reply.code == 409 && reply.body.contains("\"connected\":false")) Notion.Reply(401, "") else reply
             }
@@ -52,7 +53,7 @@ class ClerkApplication : Application(), Notes.AccountHost {
         if (!profile.edit().putString("book", book).commit()) throw IOException()
     }
 
-    internal suspend fun request(owner: String, payload: JSONObject): Notion.Reply = withContext(Dispatchers.IO) {
+    internal suspend fun request(owner: String, payload: JSONObject, wait: Int = 25000): Notion.Reply = withContext(Dispatchers.IO) {
         // ConnectException tells sync that nothing left the phone.
         if (withTimeoutOrNull(12000) { Clerk.isInitialized.first { it } } != true) throw ConnectException()
         val session = Clerk.session
@@ -63,7 +64,7 @@ class ClerkApplication : Application(), Notes.AccountHost {
         try {
             connection.instanceFollowRedirects = false
             connection.connectTimeout = 10000
-            connection.readTimeout = 25000
+            connection.readTimeout = wait
             connection.requestMethod = "POST"
             connection.setRequestProperty("Authorization", "Bearer $jwt")
             connection.setRequestProperty("Content-Type", "application/json")

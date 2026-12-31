@@ -596,6 +596,40 @@ public class Tests extends Activity {
         same(db.get(heading).state,Notes.CHECK);
         same(db.at(listed).body,"Shopping list\nMilk");
 
+        // Nor is a page with two code blocks a note with one
+        String coded=web.write("one","code:one","code:two");
+        Doc code=new Doc("one\ntwo");
+        for (int at:new int[]{4,0}) code.splice(at,0,styled(""+MARK,0,new Block(PRE,0,false)));
+        String snippet=UUID.randomUUID().toString();
+        db.save(snippet,"one",code.body(),code.marks());
+        db.tuck(snippet,FakeNotion.PARENT);
+        web.fault=(m,p)->{ if (m.equals("POST") && p.equals("pages")) throw new IOException(); return 0; };
+        go();
+        web.fault=(m,p)->0;
+        go();
+        same(db.get(snippet).state,Notes.CHECK);
+        same(db.at(coded).body,"one\ntwo");
+
+        // A note that did arrive is still recognized, blank lines, code and lists included
+        Doc rich=new Doc("Arrived\n\none\ntwo\nitem\ninner\n\nend");
+        int[][] styles={{5,BULLET,1},{4,BULLET,0},{3,PRE,0},{2,PRE,0}};
+        for (int[] s:styles) rich.splice(rich.lines().get(s[0]).start,0,styled(""+MARK,0,new Block(s[1],s[2],false)));
+        String arrived=UUID.randomUUID().toString();
+        db.save(arrived,"Arrived",rich.body(),rich.marks());
+        db.tuck(arrived,FakeNotion.PARENT);
+        FakeNotion real=web;
+        Sync cut=new Sync(db,(m,p,t,b)->{
+            Notion.Reply r=real.call(m,p,t,b);
+            if (m.equals("POST") && p.equals("pages")) throw new IOException();
+            return r;
+        },()->true);
+        cut.gap=0;
+        cut.run();
+        same(db.get(arrived).state,SENT);
+        same(db.list("Arrived",false,false).size(),1);
+        go();
+        same(db.list("Arrived",false,false).size(),1);
+
         // Renaming a page keeps all of a first line that was too long for the title
         String line="Long "+"x".repeat(90)+" https://example.com/end";
         String wordy=note(line+"\nrest");
