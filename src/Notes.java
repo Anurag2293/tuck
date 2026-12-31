@@ -150,6 +150,8 @@ final class Notes extends SQLiteOpenHelper {
 
     /** Asks for delivery. fresh makes a new Notion page instead of updating the known one. */
     boolean queue(String id,String page,boolean fresh) {
+        // A refused edit counts as sent so that it is not retried by itself. Asked for again, it is unsent.
+        run("UPDATE notes SET sent=0,mine=0 WHERE id=? AND state=?",id,FAILED);
         ContentValues values = new ContentValues();
         values.put("state",QUEUED);
         values.put("page",page);
@@ -247,6 +249,10 @@ final class Notes extends SQLiteOpenHelper {
 
     void mine(String id,boolean on) { run("UPDATE notes SET mine=? WHERE id=?",on ? 1 : 0,id); }
 
+    void halfway(String id,Sync.Remote r) {
+        run("UPDATE notes SET base=?,seen=?,checked=?,mine=0 WHERE id=?",r.hash,r.edited,System.currentTimeMillis(),id);
+    }
+
     void gone(String id,int value) { run("UPDATE notes SET gone=? WHERE id=?",value,id); }
 
     void checked(String id,String edited) {
@@ -318,7 +324,7 @@ final class Notes extends SQLiteOpenHelper {
     void adopt(Sync.Remote r) throws org.json.JSONException {
         String body = r.doc.body();
         for (Note n : query("SELECT * FROM notes WHERE remote='' AND deleted=0 AND state IN (?,?) AND body=?",CHECK,SENT,body)) {
-            if (r.partial || !Sync.sends(n.doc(),r.doc)) continue;
+            if (r.partial || r.split || !Sync.sends(n.doc(),r.body)) continue;
             if (held(n.id)) return;
             run("UPDATE notes SET remote=? WHERE id=?",r.id,n.id);
             agree(n,r);

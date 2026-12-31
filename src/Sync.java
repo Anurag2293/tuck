@@ -256,11 +256,21 @@ final class Sync {
             } catch (IOException | JSONException e) {
                 state=notes.get(n.id).remote.isEmpty()?CHECK:QUEUED;
             }
-            if (!wrote && !n.mine) notes.mine(n.id,false);
+            if (wrote) halfway(n.id); else if (!n.mine) notes.mine(n.id,false);
             notes.failed(n,state);
             if (state.equals(QUEUED)) return false;
         }
         return true;
+    }
+
+    /** Part of a write landed. The page as it is now becomes what both sides know, so that later edits in Notion stand out. */
+    private void halfway(String id) {
+        String page=notes.get(id).remote;
+        if (page.isEmpty()) return;
+        try {
+            Remote r=fetch(page);
+            if (!r.trashed) notes.halfway(id,r);
+        } catch (IOException | JSONException e) { /* mine stays set, and the next try finishes the write */ }
     }
 
     private void create(Note n) throws IOException, JSONException {
@@ -366,6 +376,8 @@ final class Sync {
         return edited.equals(n.seen) && n.checked>time(edited)+90_000;
     }
 
+    private static boolean busy(Note n) { return n.mine && !n.state.equals(FAILED); }
+
     private void pull() throws IOException, JSONException {
         Map<String,String> pages=new LinkedHashMap<>(), recent=recent();
         for (JSONObject b:children(parent)) if (b.optString("type").equals("child_page")) {
@@ -388,7 +400,7 @@ final class Sync {
                 n=notes.at(id);
             }
             // A page Tuck is halfway through writing is not a change made in Notion.
-            if (n.mine || notes.held(n.id) || settled(n,e.getValue())) continue;
+            if (busy(n) || notes.held(n.id) || settled(n,e.getValue())) continue;
             Remote r=fetch(id);
             if (!r.trashed) look(n,r);
         }
@@ -398,7 +410,7 @@ final class Sync {
                 Remote r=head(n.remote);
                 if (r.trashed) {
                     if (n.rev!=n.sent) notes.unlink(n.id); else notes.binned(n.id);
-                } else if (!n.mine && !settled(n,r.edited)) look(n,fill(r));
+                } else if (!busy(n) && !settled(n,r.edited)) look(n,fill(r));
             } catch (Refused e) {
                 if (e.code!=404) throw e;
                 notes.checked(n.id,"missing");

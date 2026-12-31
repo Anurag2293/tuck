@@ -510,6 +510,40 @@ public class Tests extends Activity {
         same(db.get(busy).body,"Busiest\na\nb\nnotion");
         having("Busiest\na\nb\nphone");
 
+        // The same when the refused edit is sent again by hand
+        String again=note("Again\nold");
+        go();
+        edit(again,"Again\nphone");
+        web.fault=(m,p)->m.equals("PATCH")?400:0;
+        go();
+        web.fault=(m,p)->0;
+        web.later();
+        web.retype(db.get(again).remote,1,"notion");
+        check(db.queue(again,FakeNotion.PARENT,false));
+        go();
+        same(db.get(again).body,"Again\nnotion");
+        having("Again\nphone");
+
+        // An edit made in Notion after a write stopped halfway is kept too, whether or not the write is tried again
+        for (int code:new int[]{400,502}) {
+            String name="Part "+code;
+            String part=note(name+"\nold");
+            go();
+            edit(part,name+"!\nold\nphone");
+            web.later();
+            web.fault=(m,p)->m.equals("PATCH") && p.contains("children")?code:0;
+            go();
+            web.fault=(m,p)->0;
+            same(web.title(db.get(part).remote),name+"!");
+            same(db.get(part).body,name+"!\nold\nphone");
+            web.later();
+            web.retype(db.get(part).remote,1,"notion");
+            go();
+            having(name+"!\nnotion");
+            having(name+"!\nold\nphone");
+            same(db.list(name,false,false).size(),2);
+        }
+
         // Two writes colliding in Notion is not a problem with the connection
         String clash=note("Clash");
         web.fault=(m,p)->m.equals("POST") && p.equals("pages")?409:0;
@@ -547,6 +581,20 @@ public class Tests extends Activity {
         db.getWritableDatabase().execSQL("UPDATE notes SET checked=0 WHERE id=?",new Object[]{alike});
         go();
         check(db.get(alike).state.equals(SENT) && !db.get(alike).remote.equals(twinPage));
+
+        // Nor is a page whose title only looks like the heading of the note
+        String listed=web.write("Shopping list","paragraph:Milk");
+        Doc headed=new Doc("Shopping list\nMilk");
+        headed.splice(0,0,styled(""+MARK,0,new Block(HEAD1,0,false)));
+        String heading=UUID.randomUUID().toString();
+        db.save(heading,"Shopping list",headed.body(),headed.marks());
+        db.tuck(heading,FakeNotion.PARENT);
+        web.fault=(m,p)->{ if (m.equals("POST") && p.equals("pages")) throw new IOException(); return 0; };
+        go();
+        web.fault=(m,p)->0;
+        go();
+        same(db.get(heading).state,Notes.CHECK);
+        same(db.at(listed).body,"Shopping list\nMilk");
 
         // Renaming a page keeps all of a first line that was too long for the title
         String line="Long "+"x".repeat(90)+" https://example.com/end";
