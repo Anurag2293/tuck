@@ -260,10 +260,9 @@ final class Sync {
         return true;
     }
 
-    // A write is a fixed list of requests that stops at the first one without a good reply. Before it starts, the note gets
-    // a trail: every block it touches, the number of the request that changes it, and how many requests are confirmed.
-    // So an unfinished write leaves one of two pages: what is confirmed, or that and one request more whose reply was
-    // lost. Anything else about the page came from Notion.
+    // A write is a fixed list of requests that stops at the first one without a good reply. So an unfinished write leaves
+    // one of two pages: what is confirmed, or that and one request more whose reply was lost. The note keeps a trail, the
+    // fingerprints of these two pages, while a write is under way. Any other page was changed in Notion.
 
     private static String mark(Collection<String> block) { return hash(String.join("\n",block)).substring(0,16); }
 
@@ -276,67 +275,67 @@ final class Sync {
         return t.same.isEmpty()?List.of(Notion.tops(new Doc("")).get(0).toString()):t.same;
     }
 
-    /** What is on the page, or "" for nothing, until request number turn makes it next. A new block has no id yet. */
-    private static JSONArray step(String id,String was,int turn,String next) {
-        return new JSONArray().put(plain(id)).put(was).put(turn).put(next);
+    private static final class Write {
+        /** A block, or the title: what it is until request number turn makes it next. "" is no block. */
+        static final class Step {
+            final String was, next;
+            final int turn;
+            Step(String was,int turn,String next) { this.was=was; this.turn=turn; this.next=next; }
+            String after(int done) { return done<turn?was:next; }
+        }
+        final List<Step> steps=new ArrayList<>();
+        final List<Object[]> todo=new ArrayList<>();
+        Step title;
+
+        void add(String method,String path,JSONObject body) { todo.add(new Object[]{method,path,body}); }
+
+        void step(String was,int turn,String next) { steps.add(new Step(was,turn,next)); }
+
+        String trail(int done) { return after(done)+" "+after(done+1); }
+
+        private String after(int done) {
+            List<String> marks=new ArrayList<>();
+            for (Step s:steps) if (!s.after(done).isEmpty()) marks.add(s.after(done));
+            return print(title.after(done),marks);
+        }
     }
 
-    private static JSONObject trail(JSONArray title,JSONArray steps) throws JSONException {
-        return new JSONObject().put("title",title).put("steps",steps).put("done",0);
-    }
+    private static String print(String title,List<String> marks) { return hash(title+"\n"+String.join("\n",marks)); }
 
     /** Whether the page is what a write of this note left behind when it did not finish. */
     private static boolean unfinished(Note n,Remote r) {
         if (n.trail.isEmpty()) return false;
+        List<String> marks=new ArrayList<>();
         try {
-            JSONObject trail=new JSONObject(n.trail);
-            int done=trail.getInt("done");
-            return left(trail,done,r) || left(trail,done+1,r);
+            for (Top t:r.tops) {
+                // A block Tuck cannot hold was never written by it, whatever its text says.
+                if (t.foreign) return false;
+                marks.add(mark(made(t)));
+            }
         } catch (JSONException e) { return false; }
+        return Arrays.asList(n.trail.split(" ")).contains(print(r.title,marks));
     }
 
-    /** Whether the page is as it was after this many requests of the write. */
-    private static boolean left(JSONObject trail,int done,Remote r) throws JSONException {
-        JSONArray steps=trail.getJSONArray("steps");
-        if (!r.title.equals(after(trail.getJSONArray("title"),done))) return false;
-        Set<String> known=new HashSet<>();
-        for (int i=0;i<steps.length();i++) known.add(steps.getJSONArray(i).getString(0));
-        int at=0;
-        for (int i=0;i<steps.length();i++) {
-            String id=steps.getJSONArray(i).getString(0), mark=after(steps.getJSONArray(i),done);
-            if (mark.isEmpty()) continue;
-            if (at==r.tops.size()) return false;
-            Top t=r.tops.get(at++);
-            // A block Tuck cannot hold was never written by it, whatever its text says.
-            if (t.foreign || !mark.equals(mark(made(t)))) return false;
-            if (id.isEmpty()?known.contains(plain(t.id)):!id.equals(plain(t.id))) return false;
-        }
-        return at==r.tops.size();
-    }
-
-    private static String after(JSONArray step,int done) throws JSONException { return step.getString(done<step.getInt(2)?1:3); }
-
-    /** Sends the requests of a write in order, and notes each one that is confirmed. */
-    private void send(Note n,JSONObject trail,List<Object[]> todo) throws IOException, JSONException {
-        for (int i=0;i<todo.size();i++) {
-            Object[] o=todo.get(i);
+    /** Sends the requests in order, and moves the trail along as each one is confirmed. */
+    private void send(Note n,Write w) throws IOException, JSONException {
+        for (int i=0;i<w.todo.size();i++) {
+            Object[] o=w.todo.get(i);
             ask((String)o[0],(String)o[1],(JSONObject)o[2]);
-            notes.trail(n.id,trail.put("done",i+1).toString());
+            notes.trail(n.id,w.trail(i+1));
         }
     }
 
     private void create(Note n) throws IOException, JSONException {
         List<JSONArray> parts=Notion.group(Notion.tops(n.doc()));
         String id=plain(ask("POST","pages",Notion.create(parent,n.title,parts.get(0))).getString("id"));
-        JSONArray steps=new JSONArray();
-        List<Object[]> todo=new ArrayList<>();
+        Write w=new Write();
+        w.title=new Write.Step("",0,heading(n.title));
         for (int i=0;i<parts.size();i++) {
-            for (int k=0;k<parts.get(i).length();k++) steps.put(step("","",i,mark(List.of(parts.get(i).get(k).toString()))));
-            if (i>0) todo.add(new Object[]{"PATCH","blocks/"+id+"/children",new JSONObject().put("children",parts.get(i))});
+            for (int k=0;k<parts.get(i).length();k++) w.step("",i,mark(List.of(parts.get(i).get(k).toString())));
+            if (i>0) w.add("PATCH","blocks/"+id+"/children",new JSONObject().put("children",parts.get(i)));
         }
-        JSONObject trail=trail(step("","",0,heading(n.title)),steps);
-        notes.link(n.id,id,trail.toString());
-        send(n,trail,todo);
+        notes.link(n.id,id,w.trail(0));
+        send(n,w);
         agree(n,id);
     }
 
@@ -368,51 +367,46 @@ final class Sync {
         }
         if (title.isEmpty()) title="Untitled";
         List<JSONObject> now=Notion.tops(body==null || body.length()==0?null:body);
-        List<Object[]> todo=new ArrayList<>();
-        JSONArray name=step("",r.title,0,r.title);
-        if (!title.equals(r.title)) {
-            todo.add(new Object[]{"PATCH","pages/"+n.remote,Notion.titled(title)});
-            name=step("",r.title,1,heading(title));
-        }
-        JSONObject trail=trail(name,blocks(n.remote,r.tops,now,todo));
-        notes.trail(n.id,trail.toString());
-        send(n,trail,todo);
+        Write w=new Write();
+        w.title=new Write.Step(r.title,1,title.equals(r.title)?r.title:heading(title));
+        if (!title.equals(r.title)) w.add("PATCH","pages/"+n.remote,Notion.titled(title));
+        blocks(w,n.remote,r.tops,now);
+        notes.trail(n.id,w.trail(0));
+        send(n,w);
         agree(n,n.remote);
     }
 
     /** Changes only the blocks between the matching start and end of the page, reusing them where it can. */
-    private static JSONArray blocks(String page,List<Top> old,List<JSONObject> now,List<Object[]> todo) throws JSONException {
-        JSONArray steps=new JSONArray();
+    private static void blocks(Write w,String page,List<Top> old,List<JSONObject> now) throws JSONException {
         int[] p=plan(old,now);
         int a=p[0], x=p[1], b=p[2], y=p[3];
-        for (int i=0;i<a;i++) steps.put(stays(old.get(i)));
+        for (int i=0;i<a;i++) stays(w,old.get(i));
         for (int k=p[4];k>0;k--,a++,x++) {
             Top t=old.get(a);
             JSONObject o=now.get(x), in=o.getJSONObject(t.type);
-            if (t.same.equals(List.of(o.toString()))) { steps.put(stays(t)); continue; }
+            if (t.same.equals(List.of(o.toString()))) { stays(w,t); continue; }
             JSONObject patch=new JSONObject().put("rich_text",in.getJSONArray("rich_text"));
             if (in.has("checked")) patch.put("checked",in.getBoolean("checked"));
-            todo.add(new Object[]{"PATCH","blocks/"+t.id,new JSONObject().put(t.type,patch)});
-            steps.put(step(t.id,mark(made(t)),todo.size(),mark(List.of(o.toString()))));
+            w.add("PATCH","blocks/"+t.id,new JSONObject().put(t.type,patch));
+            w.step(mark(made(t)),w.todo.size(),mark(List.of(o.toString())));
         }
         JSONObject spot=a==0?new JSONObject().put("type","start")
             :new JSONObject().put("type","after_block").put("after_block",new JSONObject().put("id",old.get(a-1).id));
         List<JSONArray> parts=x<y?Notion.group(now.subList(x,y)):List.of();
         // Every part goes to the same spot, so the last one is sent first.
-        int sent=todo.size()+parts.size();
+        int sent=w.todo.size()+parts.size();
         for (int i=0;i<parts.size();i++) for (int k=0;k<parts.get(i).length();k++)
-            steps.put(step("","",sent-i,mark(List.of(parts.get(i).get(k).toString()))));
+            w.step("",sent-i,mark(List.of(parts.get(i).get(k).toString())));
         for (int i=parts.size()-1;i>=0;i--)
-            todo.add(new Object[]{"PATCH","blocks/"+page+"/children",new JSONObject().put("children",parts.get(i)).put("position",spot)});
+            w.add("PATCH","blocks/"+page+"/children",new JSONObject().put("children",parts.get(i)).put("position",spot));
         for (;a<b;a++) {
-            todo.add(new Object[]{"DELETE","blocks/"+old.get(a).id,null});
-            steps.put(step(old.get(a).id,mark(made(old.get(a))),todo.size(),""));
+            w.add("DELETE","blocks/"+old.get(a).id,null);
+            w.step(mark(made(old.get(a))),w.todo.size(),"");
         }
-        for (;a<old.size();a++) steps.put(stays(old.get(a)));
-        return steps;
+        for (;a<old.size();a++) stays(w,old.get(a));
     }
 
-    private static JSONArray stays(Top t) throws JSONException { return step(t.id,mark(made(t)),0,mark(made(t))); }
+    private static void stays(Write w,Top t) throws JSONException { w.step("",0,mark(made(t))); }
 
     /** old[0] to old[2] becomes now[1] to now[3]. The first [4] of these blocks are reused, and the other old ones deleted. */
     private static int[] plan(List<Top> old,List<JSONObject> now) throws JSONException {

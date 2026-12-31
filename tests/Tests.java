@@ -694,6 +694,24 @@ public class Tests extends Activity {
         go();
         same(web.title(blank),"");
 
+        // A long note stays readable while its write is unfinished: Android reads at most 2 MB of a row
+        String[] rows=new String[27000];
+        for (int i=0;i<rows.length;i++) rows[i]="paragraph:"+i%10;
+        String column=web.write("Column",rows);
+        go();
+        Note tall=db.at(column);
+        check(tall.doc().lines().size()>=rows.length);
+        edit(tall.id,tall.body+"!");
+        web.fault=(m,p)->m.equals("PATCH")?429:0;
+        check(!go());
+        web.fault=(m,p)->0;
+        check(db.get(tall.id).trail.length()<200);
+        check(db.list("",false,false).stream().anyMatch(n->n.id.equals(tall.id)));
+        go();
+        check(web.text(column).endsWith("!"));
+        db.erase(List.of(tall.id));
+        web.call("DELETE","blocks/"+column,"",null);
+
         // A write left unfinished by 0.6.0, which kept no trail, leaves both versions
         String older=note("Older\nrice");
         go();
