@@ -544,6 +544,23 @@ public class Tests extends Activity {
             same(db.list(name,false,false).size(),2);
         }
 
+        // A long page that is over the limit halfway through a write is finished, not taken for a change in Notion
+        String wide="Wide"+("\n"+"w".repeat(1800)).repeat(20);
+        String wideId=note(wide);
+        go();
+        Doc ticks=db.get(wideId).doc();
+        for (int i=20;i>0;i--) ticks.splice(ticks.lines().get(i).start,0,styled(""+MARK,0,new Block(Doc.CHECK,0,false)));
+        db.edit(wideId,"Wide",ticks.body(),ticks.marks());
+        web.later();
+        web.fault=(m,p)->m.equals("DELETE")?429:0;
+        check(!go());
+        web.fault=(m,p)->0;
+        check(go());
+        check(!db.get(wideId).partial);
+        same(db.get(wideId).doc().marks(),ticks.marks());
+        same(web.live(db.get(wideId).remote).size(),21);
+        same(db.list("Wide",false,false).size(),1);
+
         // Two writes colliding in Notion is not a problem with the connection
         String clash=note("Clash");
         web.fault=(m,p)->m.equals("POST") && p.equals("pages")?409:0;

@@ -269,7 +269,8 @@ final class Sync {
         if (page.isEmpty()) return;
         try {
             Remote r=fetch(page);
-            if (!r.trashed) notes.halfway(id,r);
+            // With old and new blocks side by side, a long page can be over the limit until the write is finished.
+            if (!r.trashed && !r.partial) notes.halfway(id,r);
         } catch (IOException | JSONException e) { /* mine stays set, and the next try finishes the write */ }
     }
 
