@@ -561,6 +561,46 @@ public class Tests extends Activity {
         same(web.live(db.get(wideId).remote).size(),21);
         same(db.list("Wide",false,false).size(),1);
 
+        // Text added in Notion to that same page before the write is tried again is kept
+        String broad=wide.replace("Wide","Broad");
+        String broadId=note(broad);
+        go();
+        ticks=db.get(broadId).doc();
+        for (int i=20;i>0;i--) ticks.splice(ticks.lines().get(i).start,0,styled(""+MARK,0,new Block(Doc.CHECK,0,false)));
+        db.edit(broadId,"Broad",ticks.body(),ticks.marks());
+        web.later();
+        web.fault=(m,p)->m.equals("DELETE")?429:0;
+        check(!go());
+        web.later();
+        web.block(db.get(broadId).remote,"paragraph:added in Notion");
+        web.fault=(m,p)->0;
+        go();
+        check(web.text(db.get(broadId).remote).endsWith("|added in Notion"));
+        same(having(broad).marks,ticks.marks());
+
+        // A write that lands after its reply was lost is still Tuck's own
+        String late=note("Tardy\nMilk");
+        go();
+        Doc milk=db.get(late).doc();
+        milk.splice(milk.lines().get(1).start,0,styled(""+MARK,0,new Block(Doc.CHECK,0,false)));
+        db.edit(late,"Tardy",milk.body(),milk.marks());
+        FakeNotion slow=web;
+        List<Object[]> waiting=new ArrayList<>();
+        Sync lossy=new Sync(db,(m,p,t,b)->{
+            if (!m.equals("PATCH")) return slow.call(m,p,t,b);
+            waiting.add(new Object[]{m,p,t,b});
+            throw new IOException();
+        },()->true);
+        lossy.gap=0;
+        db.queueAll(false);
+        check(!lossy.run());
+        web.later();
+        Object[] w=waiting.get(0);
+        web.call((String)w[0],(String)w[1],(String)w[2],(byte[])w[3]);
+        check(go());
+        same(web.types(db.get(late).remote),"paragraph|to_do");
+        same(db.list("Tardy",false,false).size(),1);
+
         // Two writes colliding in Notion is not a problem with the connection
         String clash=note("Clash");
         web.fault=(m,p)->m.equals("POST") && p.equals("pages")?409:0;
@@ -626,6 +666,20 @@ public class Tests extends Activity {
         go();
         same(db.get(snippet).state,Notes.CHECK);
         same(db.at(coded).body,"one\ntwo");
+
+        // Nor is a page with a two-line quote a note with two quotes
+        String quoted=web.write("Said","quote:Said\nTwice");
+        Doc quotes=new Doc("Said\nTwice");
+        for (int at:new int[]{5,0}) quotes.splice(at,0,styled(""+MARK,0,new Block(QUOTE,0,false)));
+        String said=UUID.randomUUID().toString();
+        db.save(said,"Said",quotes.body(),quotes.marks());
+        db.tuck(said,FakeNotion.PARENT);
+        web.fault=(m,p)->{ if (m.equals("POST") && p.equals("pages")) throw new IOException(); return 0; };
+        go();
+        web.fault=(m,p)->0;
+        go();
+        same(db.get(said).state,Notes.CHECK);
+        same(db.at(quoted).body,"Said\nTwice");
 
         // A note that did arrive is still recognized, blank lines, code and lists included
         Doc rich=new Doc("Arrived\n\none\ntwo\nitem\ninner\n\nend");

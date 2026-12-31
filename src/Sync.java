@@ -40,7 +40,6 @@ final class Sync {
     final BooleanSupplier live;
     long gap=350;
     private String token, parent;
-    private boolean wrote;
 
     Sync(Notes notes,Notion.Transport wire,BooleanSupplier live) { this.notes=notes; this.wire=wire; this.live=live; }
 
@@ -70,12 +69,7 @@ final class Sync {
     private JSONObject ask(String method,String path,JSONObject body) throws IOException, JSONException {
         if (!live.getAsBoolean()) throw new Halt();
         try { Thread.sleep(gap); } catch (InterruptedException e) { throw new Halt(); }
-        Notion.Reply r;
-        try { r=wire.call(method,path,token,body==null?null:Notion.bytes(body)); }
-        catch (UnknownHostException | ConnectException e) { throw e; }
-        catch (IOException e) { wrote|=!method.equals("GET"); throw e; }
-        // Only a clear refusal means that nothing changed in Notion.
-        if (!method.equals("GET") && (r.code<400 || r.code>=500 && r.code!=529)) wrote=true;
+        Notion.Reply r=wire.call(method,path,token,body==null?null:Notion.bytes(body));
         if (r.code>=200 && r.code<300) return new JSONObject(r.body);
         String need=method.equals("GET")?"Read content":method.equals("POST")?"Insert content":"Update content";
         throw new Refused(r.code,r.code==401?"Notion didn’t accept the token. Enter it again."
@@ -242,7 +236,6 @@ final class Sync {
         for (Note n;(n=notes.next())!=null;) {
             if (!notes.transition(n.id,QUEUED,SENDING,parent)) continue;
             String state;
-            wrote=false;
             try {
                 if (n.remote.isEmpty()) create(n); else update(n);
                 continue;
@@ -256,28 +249,61 @@ final class Sync {
             } catch (IOException | JSONException e) {
                 state=notes.get(n.id).remote.isEmpty()?CHECK:QUEUED;
             }
-            if (wrote) halfway(n.id); else if (!n.mine) notes.mine(n.id,false);
             notes.failed(n,state);
             if (state.equals(QUEUED)) return false;
         }
         return true;
     }
 
-    /** Part of a write landed. The page as it is now becomes what both sides know, so that later edits in Notion stand out. */
-    private void halfway(String id) {
-        String page=notes.get(id).remote;
-        if (page.isEmpty()) return;
+    // A write takes several requests and can stop between any two, or land after its reply was lost. Before it starts, the
+    // note gets a trail: the titles and blocks that were on the page and those about to be written. A page made only of
+    // these is Tuck's own unfinished work. Anything else on it came from Notion.
+
+    private static String mark(Collection<String> block) { return hash(String.join("\n",block)).substring(0,16); }
+
+    private static String heading(String title) {
+        String s=title.trim();
+        return s.isEmpty()?"Untitled":s.substring(0,Math.min(1900,s.length())).trim();
+    }
+
+    private static List<String> made(Top t) throws JSONException {
+        return t.same.isEmpty()?List.of(Notion.tops(new Doc("")).get(0).toString()):t.same;
+    }
+
+    /** r is the page before the write, or null for a new page. What an unfinished earlier write could still add is kept. */
+    private static String trail(Note n,Remote r,String title,List<JSONObject> now) throws JSONException {
+        JSONObject old=n.trail.isEmpty()?new JSONObject():new JSONObject(n.trail);
+        JSONObject titles=old.has("titles")?old.getJSONObject("titles"):new JSONObject();
+        JSONObject sent=old.has("sent")?old.getJSONObject("sent"):new JSONObject(), seen=new JSONObject();
+        titles.put(heading(title),1);
+        for (JSONObject o:now) sent.put(mark(List.of(o.toString())),1);
+        if (r!=null) {
+            titles.put(heading(r.title),1);
+            for (Top t:r.tops) seen.put(plain(t.id),mark(made(t)));
+        }
+        return new JSONObject().put("titles",titles).put("sent",sent).put("seen",seen).toString();
+    }
+
+    /** Whether everything on the page is explained by a write of this note that did not finish. */
+    private static boolean unfinished(Note n,Remote r) {
+        if (n.trail.isEmpty()) return false;
         try {
-            Remote r=fetch(page);
-            // With old and new blocks side by side, a long page can be over the limit until the write is finished.
-            if (!r.trashed && !r.partial) notes.halfway(id,r);
-        } catch (IOException | JSONException e) { /* mine stays set, and the next try finishes the write */ }
+            JSONObject trail=new JSONObject(n.trail), sent=trail.getJSONObject("sent"), seen=trail.getJSONObject("seen");
+            if (!trail.getJSONObject("titles").has(heading(r.title))) return false;
+            for (Top t:r.tops) {
+                List<String> made=made(t);
+                if (seen.optString(plain(t.id)).equals(mark(made)) || made.size()==1 && sent.has(mark(made))) continue;
+                return false;
+            }
+            return true;
+        } catch (JSONException e) { return false; }
     }
 
     private void create(Note n) throws IOException, JSONException {
-        List<JSONArray> parts=Notion.group(Notion.tops(n.doc()));
+        List<JSONObject> tops=Notion.tops(n.doc());
+        List<JSONArray> parts=Notion.group(tops);
         String id=plain(ask("POST","pages",Notion.create(parent,n.title,parts.get(0))).getString("id"));
-        notes.link(n.id,id);
+        notes.link(n.id,id,trail(n,null,n.title,tops));
         for (int i=1;i<parts.size();i++) ask("PATCH","blocks/"+id+"/children",new JSONObject().put("children",parts.get(i)));
         agree(n,id);
     }
@@ -300,8 +326,7 @@ final class Sync {
             n=notes.get(n.id);
         }
         boolean moved=n.base.isEmpty()?!same(n,r):!n.base.equals(r.hash);
-        if (!n.mine && (moved || r.partial)) { meet(n,r); return; }
-        notes.mine(n.id,true);
+        if (n.trail.isEmpty()?moved || r.partial:!unfinished(n,r)) { meet(n,r); return; }
         Doc doc=n.doc(), body=doc;
         String title=n.title.trim();
         if (n.split) {
@@ -310,8 +335,10 @@ final class Sync {
             body=end==doc.length()?null:doc.slice(end+1,doc.length());
         }
         if (title.isEmpty()) title="Untitled";
+        List<JSONObject> now=Notion.tops(body==null || body.length()==0?null:body);
+        notes.trail(n.id,trail(n,r,title,now));
         if (!title.equals(r.title)) ask("PATCH","pages/"+n.remote,Notion.titled(title));
-        blocks(n.remote,r.tops,Notion.tops(body==null || body.length()==0?null:body));
+        blocks(n.remote,r.tops,now);
         agree(n,n.remote);
     }
 
@@ -351,8 +378,8 @@ final class Sync {
         List<String> want=new ArrayList<>(), have=new ArrayList<>();
         for (JSONObject o:Notion.tops(note)) want.add(o.toString());
         for (Top t:page.tops) {
-            if (t.same.isEmpty()) have.add(Notion.tops(new Doc("")).get(0).toString());
-            have.addAll(t.same);
+            if (made(t).size()!=1) return false;
+            have.addAll(made(t));
         }
         return want.equals(have);
     }
@@ -366,7 +393,7 @@ final class Sync {
     /** The page differs from what both sides last agreed on. */
     private void meet(Note n,Remote r) {
         if (same(n,r)) notes.agree(n,r);
-        else notes.take(n,r,n.rev!=n.sent || n.state.equals(FAILED));
+        else notes.take(n,r,n.rev!=n.sent || n.state.equals(FAILED) || !n.trail.isEmpty());
     }
 
     private void look(Note n,Remote r) {
@@ -374,7 +401,7 @@ final class Sync {
             if (!lift(n,r)) return;
             n=notes.get(n.id);
         }
-        if (r.hash.equals(n.base)) notes.checked(n.id,r.edited);
+        if (r.hash.equals(n.base) || unfinished(n,r)) notes.checked(n.id,r.edited);
         else meet(n,r);
     }
 
@@ -382,8 +409,6 @@ final class Sync {
     private static boolean settled(Note n,String edited) {
         return edited.equals(n.seen) && n.checked>time(edited)+90_000;
     }
-
-    private static boolean busy(Note n) { return n.mine && !n.state.equals(FAILED); }
 
     private void pull() throws IOException, JSONException {
         Map<String,String> pages=new LinkedHashMap<>(), recent=recent();
@@ -406,8 +431,7 @@ final class Sync {
                 notes.revive(n.id);
                 n=notes.at(id);
             }
-            // A page Tuck is halfway through writing is not a change made in Notion.
-            if (busy(n) || notes.held(n.id) || settled(n,e.getValue())) continue;
+            if (notes.held(n.id) || settled(n,e.getValue())) continue;
             Remote r=fetch(id);
             if (!r.trashed) look(n,r);
         }
@@ -417,7 +441,7 @@ final class Sync {
                 Remote r=head(n.remote);
                 if (r.trashed) {
                     if (n.rev!=n.sent) notes.unlink(n.id); else notes.binned(n.id);
-                } else if (!busy(n) && !settled(n,r.edited)) look(n,fill(r));
+                } else if (!settled(n,r.edited)) look(n,fill(r));
             } catch (Refused e) {
                 if (e.code!=404) throw e;
                 notes.checked(n.id,"missing");

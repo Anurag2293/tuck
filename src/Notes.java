@@ -28,7 +28,7 @@ final class Notes extends SQLiteOpenHelper {
     }
 
     private Notes(Context context, String book) {
-        super(context, book + "notes.db", null, 4);
+        super(context, book + "notes.db", null, 5);
         notebook = book;
         this.context = context;
         vault = new Vault(context,book);
@@ -37,7 +37,7 @@ final class Notes extends SQLiteOpenHelper {
 
     public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE notes(id TEXT PRIMARY KEY,title TEXT,body TEXT,state TEXT,page TEXT,updated INTEGER)");
-        onUpgrade(db,1,4);
+        onUpgrade(db,1,5);
     }
 
     public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
@@ -55,7 +55,9 @@ final class Notes extends SQLiteOpenHelper {
             db.execSQL("CREATE TABLE tombs(remote TEXT PRIMARY KEY, gone INTEGER)");
         }
         // Version 3 stored every smaller heading as the second size, so pages with one are read again.
-        db.execSQL("UPDATE notes SET seen='' WHERE seen<>'missing' AND marks LIKE '%," + Doc.HEAD2 + ",0,0]%'");
+        if (oldVersion < 4) db.execSQL("UPDATE notes SET seen='' WHERE seen<>'missing' AND marks LIKE '%," + Doc.HEAD2 + ",0,0]%'");
+        // The column mine is no longer used. The trail says more.
+        if (newVersion > 4) add(db,"trail TEXT NOT NULL DEFAULT ''");
     }
 
     private static void add(SQLiteDatabase db,String... columns) {
@@ -68,9 +70,9 @@ final class Notes extends SQLiteOpenHelper {
     }
 
     static final class Note {
-        final String id,title,body,state,page,marks,remote,base,seen;
+        final String id,title,body,state,page,marks,remote,base,seen,trail;
         final long updated,created,deleted,rev,sent,checked;
-        final boolean pinned,split,partial,mine,twin;
+        final boolean pinned,split,partial,twin;
         final int gone;
         Note(Cursor c) {
             id=c.getString(0); title=c.getString(1); body=c.getString(2);
@@ -78,7 +80,7 @@ final class Notes extends SQLiteOpenHelper {
             marks=c.getString(6); created=c.getLong(7); pinned=c.getInt(8)!=0; deleted=c.getLong(9);
             remote=c.getString(10); rev=c.getLong(11); sent=c.getLong(12);
             base=c.getString(13); seen=c.getString(14); checked=c.getLong(15); split=c.getInt(16)!=0;
-            partial=c.getInt(17)!=0; mine=c.getInt(18)!=0; gone=c.getInt(19); twin=c.getInt(20)!=0;
+            partial=c.getInt(17)!=0; gone=c.getInt(19); twin=c.getInt(20)!=0; trail=c.getString(21);
         }
         Doc doc() { return Doc.from(body,marks); }
         boolean stale() { return SENT.equals(state) && rev!=sent; }
@@ -151,12 +153,12 @@ final class Notes extends SQLiteOpenHelper {
     /** Asks for delivery. fresh makes a new Notion page instead of updating the known one. */
     boolean queue(String id,String page,boolean fresh) {
         // A refused edit counts as sent so that it is not retried by itself. Asked for again, it is unsent.
-        run("UPDATE notes SET sent=0,mine=0 WHERE id=? AND state=?",id,FAILED);
+        run("UPDATE notes SET sent=0 WHERE id=? AND state=?",id,FAILED);
         ContentValues values = new ContentValues();
         values.put("state",QUEUED);
         values.put("page",page);
-        if (fresh) for (String clear : new String[]{"remote","base","seen"}) values.put(clear,"");
-        if (fresh) for (String clear : new String[]{"split","partial","mine"}) values.put(clear,0);
+        if (fresh) for (String clear : new String[]{"remote","base","seen","trail"}) values.put(clear,"");
+        if (fresh) for (String clear : new String[]{"split","partial"}) values.put(clear,0);
         return getWritableDatabase().update("notes",values,"id=? AND deleted=0 AND state NOT IN (?,?)",
             new String[]{id,DRAFT,SENDING}) == 1;
     }
@@ -245,13 +247,9 @@ final class Notes extends SQLiteOpenHelper {
 
     private void run(String sql,Object... args) { getWritableDatabase().execSQL(sql,args); }
 
-    void link(String id,String remote) { run("UPDATE notes SET remote=?,mine=1 WHERE id=?",remote,id); }
+    void link(String id,String remote,String trail) { run("UPDATE notes SET remote=?,trail=? WHERE id=?",remote,trail,id); }
 
-    void mine(String id,boolean on) { run("UPDATE notes SET mine=? WHERE id=?",on ? 1 : 0,id); }
-
-    void halfway(String id,Sync.Remote r) {
-        run("UPDATE notes SET base=?,seen=?,checked=?,mine=0 WHERE id=?",r.hash,r.edited,System.currentTimeMillis(),id);
-    }
+    void trail(String id,String trail) { run("UPDATE notes SET trail=? WHERE id=?",trail,id); }
 
     void gone(String id,int value) { run("UPDATE notes SET gone=? WHERE id=?",value,id); }
 
@@ -261,7 +259,7 @@ final class Notes extends SQLiteOpenHelper {
 
     /** The page no longer exists for this note, so the note is sent again as a new one. */
     void unlink(String id) {
-        run("UPDATE notes SET remote='',base='',seen='',mine=0,gone=0,split=0,partial=0,state=? WHERE id=?",QUEUED,id);
+        run("UPDATE notes SET remote='',base='',seen='',trail='',gone=0,split=0,partial=0,state=? WHERE id=?",QUEUED,id);
     }
 
     void met(String id) { run("UPDATE notes SET twin=0 WHERE id=?",id); }
@@ -277,7 +275,7 @@ final class Notes extends SQLiteOpenHelper {
 
     /** Both sides hold n as it was read. r is null when the page could not be read back. */
     void agree(Note n,Sync.Remote r) {
-        run("UPDATE notes SET state=?,sent=?,base=?,seen=?,checked=?,split=?,mine=0 WHERE id=?",SENT,n.rev,
+        run("UPDATE notes SET state=?,sent=?,base=?,seen=?,checked=?,split=?,trail='' WHERE id=?",SENT,n.rev,
             r == null ? "" : r.hash,r == null ? "" : r.edited,System.currentTimeMillis(),
             r == null ? (n.split ? 1 : 0) : r.split ? 1 : 0,n.id);
     }
@@ -313,7 +311,7 @@ final class Notes extends SQLiteOpenHelper {
                 renamed = true;
             }
             long rev = n.rev + 1;
-            run("UPDATE notes SET title=?,body=?,marks=?,updated=?,rev=?,sent=?,state=?,base=?,seen=?,checked=?,split=?,partial=?,mine=0,twin=0 WHERE id=?",
+            run("UPDATE notes SET title=?,body=?,marks=?,updated=?,rev=?,sent=?,state=?,base=?,seen=?,checked=?,split=?,partial=?,trail='',twin=0 WHERE id=?",
                 Doc.title(doc.body()),doc.body(),doc.marks(),Sync.time(r.edited),rev,renamed ? n.rev : rev,renamed ? QUEUED : SENT,
                 r.hash,r.edited,System.currentTimeMillis(),split ? 1 : 0,r.partial ? 1 : 0,n.id);
             db.setTransactionSuccessful();
