@@ -2,6 +2,7 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <queries><package android:name="dev.anurag.tuck.account"/></queries>
     <application android:label="Tuck" android:icon="@mipmap/ic_launcher" android:theme="@style/Tuck" android:enableOnBackInvokedCallback="false" android:allowBackup="false"
         android:usesCleartextTraffic="false" android:fullBackupContent="false">
         <activity android:name="dev.anurag.tuck.MainActivity" android:exported="true"
@@ -11,6 +12,7 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <activity android:name="dev.anurag.tuck.TransferActivity" android:exported="true" android:excludeFromRecents="true" android:theme="@android:style/Theme.Material.Dialog.NoActionBar"/>
         <service android:name="dev.anurag.tuck.SyncJob" android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE"/>
     </application>

@@ -1,0 +1,74 @@
+package dev.anurag.tuck
+
+import android.app.Activity
+import android.app.Application
+import android.content.Intent
+import com.clerk.api.Clerk
+import com.clerk.api.network.serialization.successOrNull
+import com.clerk.api.session.GetTokenOptions
+import com.clerk.api.session.fetchToken
+import java.io.IOException
+import java.net.URL
+import javax.net.ssl.HttpsURLConnection
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
+
+class ClerkApplication : Application(), Notes.AccountHost {
+    private val profile by lazy { getSharedPreferences("account", MODE_PRIVATE) }
+
+    override fun onCreate() {
+        super.onCreate()
+        Clerk.initialize(this, publishableKey = getString(R.string.clerk_publishable_key))
+        SyncJob.wire = Notion.Transport { method, path, book, body ->
+            runBlocking {
+                val owner = book.substringBefore(':')
+                val payload = JSONObject().put("action", "request")
+                    .put("parent", book.substringAfter(':')).put("method", method).put("path", path)
+                if (body != null) payload.put("body", body.decodeToString())
+                val reply = request(owner, payload)
+                if (reply.code == 409) Notion.Reply(401, "") else reply
+            }
+        }
+    }
+
+    override fun account(activity: Activity) {
+        activity.startActivity(Intent(activity, AccountActivity::class.java))
+    }
+
+    override fun notebook(): String {
+        val book = profile.getString("book", "").orEmpty()
+        return if (Clerk.user?.id == book.substringBefore(':')) book else ""
+    }
+
+    fun select(book: String) {
+        if (!profile.edit().putString("book", book).commit()) throw IOException()
+    }
+
+    internal suspend fun request(owner: String, payload: JSONObject): Notion.Reply = withContext(Dispatchers.IO) {
+        if (withTimeoutOrNull(12000) { Clerk.isInitialized.first { it } } != true) throw IOException()
+        val session = Clerk.session
+        if (session == null || Clerk.user?.id != owner) return@withContext Notion.Reply(401, "")
+        val jwt = session.fetchToken(GetTokenOptions(template = "convex")).successOrNull()?.jwt
+            ?: throw IOException()
+        val connection = URL("https://valuable-cobra-830.convex.site/tuck").openConnection() as HttpsURLConnection
+        try {
+            connection.instanceFollowRedirects = false
+            connection.connectTimeout = 10000
+            connection.readTimeout = 25000
+            connection.requestMethod = "POST"
+            connection.setRequestProperty("Authorization", "Bearer $jwt")
+            connection.setRequestProperty("Content-Type", "application/json")
+            connection.doOutput = true
+            connection.outputStream.use { it.write(payload.toString().encodeToByteArray()) }
+            val status = connection.responseCode
+            val result = if (status in 200..299) connection.inputStream.bufferedReader().use { it.readText() } else ""
+            Notion.Reply(status, result)
+        } finally {
+            connection.disconnect()
+        }
+    }
+}

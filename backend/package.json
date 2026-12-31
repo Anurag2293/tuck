@@ -1,0 +1,17 @@
+{
+  "name": "tuck-backend",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "convex": "^1.52.0",
+    "typescript": "^7.1.2"
+  },
+  "devDependencies": {
+    "@edge-runtime/vm": "^5.0.0",
+    "convex-test": "^0.0.76",
+    "vitest": "^5.1.2"
+  },
+  "scripts": {
+    "test": "vitest run"
+  }
+}

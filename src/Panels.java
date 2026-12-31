@@ -40,6 +40,10 @@ final class Panels {
     }
 
     void settings() {
+        if (app.getApplication() instanceof Notes.AccountHost host) {
+            host.account(app);
+            return;
+        }
         LinearLayout form=form();
         form.addView(skin.label("Your notes and the pages under the one you choose stay the same on both sides, including edits and deletions. "
             +"Your Notion connection needs Read, Insert and Update content.",15,skin.dim));

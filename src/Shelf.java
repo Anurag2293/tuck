@@ -177,7 +177,7 @@ final class Shelf extends LinearLayout {
                 app.getPreferences(0).edit().putBoolean("byEdit",!byEdit).apply();
                 load();
             })
-            .row(R.drawable.ic_notion,"Notion",app.panels::settings);
+            .row(R.drawable.ic_notion,app.getApplication() instanceof Notes.AccountHost ? "Account & Notion" : "Notion",app.panels::settings);
         if (android.os.Build.VERSION.SDK_INT>=31) s.row(R.drawable.ic_theme,"Appearance",app.panels::theme);
         s.row(R.drawable.ic_trash,"Trash",()->show(true)).show();
     }

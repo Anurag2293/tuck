@@ -11,19 +11,27 @@ final class Notes extends SQLiteOpenHelper {
     static final ExecutorService network = Executors.newSingleThreadExecutor();
     static final String LOCAL="On device", DRAFT="Draft", QUEUED="Queued", SENDING="Sending", SENT="Sent",
         CHECK="Check Notion", AUTH="Check connection", FAILED="Rejected";
+    interface AccountHost {
+        void account(android.app.Activity activity);
+        String notebook();
+    }
     private static Notes instance;
+    private final String notebook;
     final Vault vault;
     private final Context context;
 
     static synchronized Notes get(Context context) {
-        if (instance == null) instance = new Notes(context.getApplicationContext());
+        Context app = context.getApplicationContext();
+        String book = app instanceof AccountHost host ? host.notebook() : "";
+        if (instance == null || !instance.notebook.equals(book)) instance = new Notes(app, book);
         return instance;
     }
 
-    private Notes(Context context) {
-        super(context, "notes.db", null, 3);
+    private Notes(Context context, String book) {
+        super(context, book + "notes.db", null, 3);
+        notebook = book;
         this.context = context;
-        vault = new Vault(context);
+        vault = new Vault(context,book);
         setWriteAheadLoggingEnabled(true);
     }
 
@@ -328,7 +336,7 @@ final class Notes extends SQLiteOpenHelper {
 
     void bury(String remote,boolean gone) { run("INSERT OR REPLACE INTO tombs VALUES(?,?)",remote,gone ? 1 : 0); }
 
-    private SharedPreferences prefs() { return context.getSharedPreferences("sync",Context.MODE_PRIVATE); }
+    private SharedPreferences prefs() { return context.getSharedPreferences(notebook+"sync",Context.MODE_PRIVATE); }
 
     void trouble(String text) { prefs().edit().putString("trouble",text).apply(); }
 
