@@ -40,6 +40,8 @@ final class Sync {
     final BooleanSupplier live;
     long gap=350;
     private String token, parent;
+    /** A write that version 0.6.0 left unfinished. It kept no record, so the page is taken as its own. */
+    static final String LEGACY="*";
 
     Sync(Notes notes,Notion.Transport wire,BooleanSupplier live) { this.notes=notes; this.wire=wire; this.live=live; }
 
@@ -55,7 +57,8 @@ final class Sync {
             bins();
             boolean done=push();
             pull();
-            if (notes.queueAll(false)) done&=push();
+            // After a failed write, wait for the next run: a request whose reply was lost may still land.
+            if (notes.queueAll(false) && done) done=push();
             notes.trouble("");
             return done;
         } catch (Refused e) {
@@ -256,8 +259,8 @@ final class Sync {
     }
 
     // A write takes several requests and can stop between any two, or land after its reply was lost. Before it starts, the
-    // note gets a trail: the titles and blocks that were on the page and those about to be written. A page made only of
-    // these is Tuck's own unfinished work. Anything else on it came from Notion.
+    // note gets a trail: the titles and blocks that were on the page, those about to be written and those about to be
+    // deleted. A page that these explain is Tuck's own unfinished work. Anything else about it came from Notion.
 
     private static String mark(Collection<String> block) { return hash(String.join("\n",block)).substring(0,16); }
 
@@ -270,32 +273,44 @@ final class Sync {
         return t.same.isEmpty()?List.of(Notion.tops(new Doc("")).get(0).toString()):t.same;
     }
 
-    /** r is the page before the write, or null for a new page. What an unfinished earlier write could still add is kept. */
+    /** r is the page before the write, or null for a new page. What an unfinished earlier write could still do is kept. */
     private static String trail(Note n,Remote r,String title,List<JSONObject> now) throws JSONException {
-        JSONObject old=n.trail.isEmpty()?new JSONObject():new JSONObject(n.trail);
-        JSONObject titles=old.has("titles")?old.getJSONObject("titles"):new JSONObject();
-        JSONObject sent=old.has("sent")?old.getJSONObject("sent"):new JSONObject(), seen=new JSONObject();
-        titles.put(heading(title),1);
-        for (JSONObject o:now) sent.put(mark(List.of(o.toString())),1);
+        JSONObject trail=n.trail.isEmpty() || n.trail.equals(LEGACY)?new JSONObject().put("titles",new JSONObject())
+            .put("sent",new JSONObject()).put("drop",new JSONObject()):new JSONObject(n.trail);
+        JSONArray seen=new JSONArray();
+        trail.getJSONObject("titles").put(heading(title),1);
+        for (JSONObject o:now) trail.getJSONObject("sent").put(mark(List.of(o.toString())),1);
         if (r!=null) {
-            titles.put(heading(r.title),1);
-            for (Top t:r.tops) seen.put(plain(t.id),mark(made(t)));
+            trail.getJSONObject("titles").put(heading(r.title),1);
+            for (Top t:r.tops) seen.put(new JSONArray().put(plain(t.id)).put(mark(made(t))));
+            int[] p=plan(r.tops,now);
+            for (int i=p[0]+p[4];i<p[2];i++) trail.getJSONObject("drop").put(plain(r.tops.get(i).id),1);
         }
-        return new JSONObject().put("titles",titles).put("sent",sent).put("seen",seen).toString();
+        return trail.put("seen",seen).toString();
     }
 
-    /** Whether everything on the page is explained by a write of this note that did not finish. */
+    /** Whether everything about the page is explained by a write of this note that did not finish. */
     private static boolean unfinished(Note n,Remote r) {
-        if (n.trail.isEmpty()) return false;
+        if (n.trail.isEmpty() || n.trail.equals(LEGACY)) return !n.trail.isEmpty();
         try {
-            JSONObject trail=new JSONObject(n.trail), sent=trail.getJSONObject("sent"), seen=trail.getJSONObject("seen");
+            JSONObject trail=new JSONObject(n.trail), sent=trail.getJSONObject("sent"), drop=trail.getJSONObject("drop");
+            JSONArray seen=trail.getJSONArray("seen");
+            Map<String,String> known=new HashMap<>();
+            for (int i=0;i<seen.length();i++) known.put(seen.getJSONArray(i).getString(0),seen.getJSONArray(i).getString(1));
             if (!trail.getJSONObject("titles").has(heading(r.title))) return false;
+            List<String> left=new ArrayList<>(), stay=new ArrayList<>();
             for (Top t:r.tops) {
                 List<String> made=made(t);
-                if (seen.optString(plain(t.id)).equals(mark(made)) || made.size()==1 && sent.has(mark(made))) continue;
-                return false;
+                String id=plain(t.id);
+                if (!mark(made).equals(known.get(id)) && !(made.size()==1 && sent.has(mark(made)))) return false;
+                if (known.containsKey(id)) left.add(id);
             }
-            return true;
+            // Tuck never moves a block, and only deletes those it planned to.
+            for (int i=0;i<seen.length();i++) {
+                String id=seen.getJSONArray(i).getString(0);
+                if (left.contains(id) || !drop.has(id)) stay.add(id);
+            }
+            return left.equals(stay);
         } catch (JSONException e) { return false; }
     }
 
@@ -344,29 +359,37 @@ final class Sync {
 
     /** Changes only the blocks between the matching start and end of the page, reusing them where it can. */
     private void blocks(String page,List<Top> old,List<JSONObject> now) throws IOException, JSONException {
-        List<String> want=new ArrayList<>();
-        for (JSONObject o:now) want.add(o.toString());
-        int a=0, x=0, b=old.size(), y=want.size();
-        while (a<b && fits(old.get(a),want,x,y)) x+=old.get(a++).same.size();
-        while (b>a && fits(old.get(b-1),want,y-old.get(b-1).same.size(),y) && y-old.get(b-1).same.size()>=x) y-=old.get(--b).same.size();
-        String after=a==0?null:old.get(a-1).id;
-        while (a<b && x<y) {
+        int[] p=plan(old,now);
+        int a=p[0], x=p[1], b=p[2], y=p[3];
+        for (int k=p[4];k>0;k--,a++,x++) {
             Top t=old.get(a);
-            JSONObject o=now.get(x), in=o.getJSONObject(o.getString("type"));
-            if (t.kids || in.has("children") || !t.type.equals(o.getString("type"))) break;
+            JSONObject o=now.get(x), in=o.getJSONObject(t.type);
+            if (t.same.equals(List.of(o.toString()))) continue;
             JSONObject patch=new JSONObject().put("rich_text",in.getJSONArray("rich_text"));
             if (in.has("checked")) patch.put("checked",in.getBoolean("checked"));
-            if (!t.same.equals(List.of(want.get(x)))) ask("PATCH","blocks/"+t.id,new JSONObject().put(t.type,patch));
-            after=t.id;
-            a++;
-            x++;
+            ask("PATCH","blocks/"+t.id,new JSONObject().put(t.type,patch));
         }
-        JSONObject spot=after==null?new JSONObject().put("type","start")
-            :new JSONObject().put("type","after_block").put("after_block",new JSONObject().put("id",after));
+        JSONObject spot=a==0?new JSONObject().put("type","start")
+            :new JSONObject().put("type","after_block").put("after_block",new JSONObject().put("id",old.get(a-1).id));
         List<JSONArray> parts=x<y?Notion.group(now.subList(x,y)):List.of();
         for (int i=parts.size()-1;i>=0;i--)
             ask("PATCH","blocks/"+page+"/children",new JSONObject().put("children",parts.get(i)).put("position",spot));
         for (;a<b;a++) ask("DELETE","blocks/"+old.get(a).id,null);
+    }
+
+    /** old[0] to old[2] becomes now[1] to now[3]. The first [4] of these blocks are reused, and the other old ones deleted. */
+    private static int[] plan(List<Top> old,List<JSONObject> now) throws JSONException {
+        List<String> want=new ArrayList<>();
+        for (JSONObject o:now) want.add(o.toString());
+        int a=0, x=0, b=old.size(), y=want.size(), reuse=0;
+        while (a<b && fits(old.get(a),want,x,y)) x+=old.get(a++).same.size();
+        while (b>a && fits(old.get(b-1),want,y-old.get(b-1).same.size(),y) && y-old.get(b-1).same.size()>=x) y-=old.get(--b).same.size();
+        for (;a+reuse<b && x+reuse<y;reuse++) {
+            Top t=old.get(a+reuse);
+            JSONObject o=now.get(x+reuse);
+            if (t.kids || !t.type.equals(o.getString("type")) || o.getJSONObject(t.type).has("children")) break;
+        }
+        return new int[]{a,x,b,y,reuse};
     }
 
     private static boolean fits(Top t,List<String> want,int at,int end) {
@@ -374,9 +397,10 @@ final class Sync {
     }
 
     /** Whether a page holds, block for block, what sending the note would have made. */
-    static boolean sends(Doc note,Remote page) throws JSONException {
+    static boolean sends(Note n,Remote page) throws JSONException {
+        if (!heading(n.title).equals(heading(page.title))) return false;
         List<String> want=new ArrayList<>(), have=new ArrayList<>();
-        for (JSONObject o:Notion.tops(note)) want.add(o.toString());
+        for (JSONObject o:Notion.tops(n.doc())) want.add(o.toString());
         for (Top t:page.tops) {
             if (made(t).size()!=1) return false;
             have.addAll(made(t));

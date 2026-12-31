@@ -601,6 +601,41 @@ public class Tests extends Activity {
         same(web.types(db.get(late).remote),"paragraph|to_do");
         same(db.list("Tardy",false,false).size(),1);
 
+        // Moving or deleting a block in Notion while a write waits is an edit too
+        for (boolean move:new boolean[]{true,false}) {
+            String name=move?"Packed":"Unpacked";
+            String pack=note(name+"\nmilk\neggs");
+            go();
+            String packed=db.get(pack).remote;
+            edit(pack,name+"\noat milk\neggs");
+            web.fault=(m,p)->m.equals("PATCH")?429:0;
+            check(!go());
+            web.fault=(m,p)->0;
+            web.later();
+            String egg=web.live(packed).get(2);
+            if (move) { web.kids.get(packed).remove(egg); web.kids.get(packed).add(1,egg); }
+            else web.call("DELETE","blocks/"+egg,"",null);
+            web.retype(packed,0,name);
+            go();
+            same(web.text(packed),name+(move?"|eggs|milk":"|milk"));
+            having(name+"\noat milk\neggs");
+        }
+
+        // A write left unfinished by the version before is finished after the update
+        String older=note("Older\nrice");
+        go();
+        Doc rice=db.get(older).doc();
+        rice.splice(rice.lines().get(1).start,0,styled(""+MARK,0,new Block(Doc.CHECK,0,false)));
+        db.edit(older,"Older",rice.body(),rice.marks());
+        web.fault=(m,p)->m.equals("DELETE")?429:0;
+        check(!go());
+        web.fault=(m,p)->0;
+        same(web.types(db.get(older).remote),"paragraph|to_do|paragraph");
+        db.getWritableDatabase().execSQL("UPDATE notes SET trail=? WHERE id=?",new Object[]{Sync.LEGACY,older});
+        check(go());
+        same(web.types(db.get(older).remote),"paragraph|to_do");
+        same(db.list("Older",false,false).size(),1);
+
         // Two writes colliding in Notion is not a problem with the connection
         String clash=note("Clash");
         web.fault=(m,p)->m.equals("POST") && p.equals("pages")?409:0;
@@ -680,6 +715,16 @@ public class Tests extends Activity {
         go();
         same(db.get(said).state,Notes.CHECK);
         same(db.at(quoted).body,"Said\nTwice");
+
+        // Nor is an untitled page
+        String bare=web.write("","paragraph:Bare");
+        String bareNote=note("Bare");
+        web.fault=(m,p)->{ if (m.equals("POST") && p.equals("pages")) throw new IOException(); return 0; };
+        go();
+        web.fault=(m,p)->0;
+        go();
+        same(db.get(bareNote).state,Notes.CHECK);
+        same(db.at(bare).body,"Bare");
 
         // A note that did arrive is still recognized, blank lines, code and lists included
         Doc rich=new Doc("Arrived\n\none\ntwo\nitem\ninner\n\nend");

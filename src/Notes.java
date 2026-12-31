@@ -57,7 +57,10 @@ final class Notes extends SQLiteOpenHelper {
         // Version 3 stored every smaller heading as the second size, so pages with one are read again.
         if (oldVersion < 4) db.execSQL("UPDATE notes SET seen='' WHERE seen<>'missing' AND marks LIKE '%," + Doc.HEAD2 + ",0,0]%'");
         // The column mine is no longer used. The trail says more.
-        if (newVersion > 4) add(db,"trail TEXT NOT NULL DEFAULT ''");
+        if (newVersion > 4) {
+            add(db,"trail TEXT NOT NULL DEFAULT ''");
+            db.execSQL("UPDATE notes SET trail='" + Sync.LEGACY + "' WHERE mine=1");
+        }
     }
 
     private static void add(SQLiteDatabase db,String... columns) {
@@ -322,7 +325,7 @@ final class Notes extends SQLiteOpenHelper {
     void adopt(Sync.Remote r) throws org.json.JSONException {
         String body = r.doc.body();
         for (Note n : query("SELECT * FROM notes WHERE remote='' AND deleted=0 AND state IN (?,?) AND body=?",CHECK,SENT,body)) {
-            if (r.partial || r.split || !Sync.sends(n.doc(),r)) continue;
+            if (r.partial || r.split || !Sync.sends(n,r)) continue;
             if (held(n.id)) return;
             run("UPDATE notes SET remote=? WHERE id=?",r.id,n.id);
             agree(n,r);
