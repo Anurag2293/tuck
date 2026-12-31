@@ -1,0 +1,6 @@
+.env*
+.clerk
+node_modules
+.tanstack
+.nitro
+.output

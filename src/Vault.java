@@ -9,11 +9,12 @@ import javax.crypto.spec.GCMParameterSpec;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 final class Vault {
-    private static final String ALIAS = "tuck.notion";
+    private final String alias;
     private final SharedPreferences prefs;
 
-    Vault(Context context) {
-        prefs = context.getSharedPreferences("connection", Context.MODE_PRIVATE);
+    Vault(Context context, String book) {
+        alias = "tuck.notion"+book;
+        prefs = context.getSharedPreferences(book+"connection", Context.MODE_PRIVATE);
     }
 
     String page() { return prefs.getString("page", ""); }
@@ -21,9 +22,9 @@ final class Vault {
     private SecretKey key() throws Exception {
         KeyStore store = KeyStore.getInstance("AndroidKeyStore");
         store.load(null);
-        if (store.containsAlias(ALIAS)) return (SecretKey) store.getKey(ALIAS, null);
+        if (store.containsAlias(alias)) return (SecretKey) store.getKey(alias, null);
         KeyGenerator generator = KeyGenerator.getInstance("AES", "AndroidKeyStore");
-        generator.init(new KeyGenParameterSpec.Builder(ALIAS,
+        generator.init(new KeyGenParameterSpec.Builder(alias,
             KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
             .setBlockModes("GCM").setEncryptionPaddings("NoPadding").build());
         return generator.generateKey();
@@ -51,7 +52,7 @@ final class Vault {
     void clear() throws Exception {
         KeyStore store = KeyStore.getInstance("AndroidKeyStore");
         store.load(null);
-        store.deleteEntry(ALIAS);
+        store.deleteEntry(alias);
         if (!prefs.edit().clear().commit()) throw new java.io.IOException();
     }
 }

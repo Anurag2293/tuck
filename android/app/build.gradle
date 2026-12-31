@@ -1,0 +1,33 @@
+plugins {
+    id 'com.android.application' version '8.13.2'
+    id 'org.jetbrains.kotlin.android' version '2.3.21'
+    id 'org.jetbrains.kotlin.plugin.compose' version '2.3.21'
+}
+android {
+    namespace 'dev.anurag.tuck'
+    compileSdk { version = release(36) { minorApiLevel = 1 } }
+    defaultConfig {
+        applicationId "dev.anurag.tuck.account"
+        minSdk 30
+        targetSdk 35
+        versionCode 5
+        versionName "0.6.1"
+    }
+    sourceSets.main {
+        java.srcDirs += ['../../src']
+        res.srcDirs += ['../../res']
+    }
+    buildFeatures { compose true; buildConfig true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
+dependencies {
+    implementation platform("androidx.compose:compose-bom:2026.02.00")
+    implementation "androidx.activity:activity-compose:1.12.4"
+    implementation "androidx.compose.material3:material3"
+    implementation "com.clerk:clerk-android-api:1.0.1"
+    implementation 'com.clerk:clerk-android-ui:1.0.1'
+}
