@@ -71,6 +71,24 @@ try {
   await p.getByText("Weekend in Kyoto", { exact: true }).first().click();
   await button("Note actions");
   await button("Restore");
+  // Typing right after a duplicate and a pin keeps both
+  await p.setViewportSize({ width: 1280, height: 800 });
+  await button("Notes");
+  await p.getByText("Weekend in Kyoto", { exact: true }).first().click();
+  await note.locator("h1").waitFor();
+  await button("Note actions");
+  await button("Duplicate");
+  await button("Pin");
+  await note.click();
+  await p.keyboard.press("Meta+u");
+  await p.keyboard.type("later");
+  await note.locator("u").getByText("later").waitFor();
+  const saved = await p.evaluate(() =>
+    JSON.parse(localStorage.getItem("tuck.v1.guest")),
+  );
+  assert.equal(saved.notes.length, 2);
+  assert.equal(saved.pins.length, 1);
+  assert.equal(Object.keys(saved.drafts).length, 1);
   console.log("Passed");
 } finally {
   await b.close();

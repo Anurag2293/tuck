@@ -369,7 +369,6 @@ function App({ user }: { user?: string }) {
               </span>
               <span className="hint flex gap-2">
                 {new Date(n.updated).toLocaleDateString(undefined, {
-                  timeZone: "Asia/Tokyo",
                   month: "short",
                   day: "numeric",
                 })}
