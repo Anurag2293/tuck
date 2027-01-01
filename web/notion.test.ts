@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Client } from "@notionhq/client";
-import { operate } from "./src/notion.server";
+import { failure, operate } from "./src/notion.server";
 import { encode, decode, titleOf } from "./src/blocks";
 const parent = "a".repeat(32);
 const id = "11111111-1111-4111-8111-111111111111";
@@ -184,4 +184,47 @@ test("a quote with several lines is saved as one quote block per line", () => {
       ["quote", "Second"],
     ],
   );
+});
+test("code blocks keep a language Notion accepts, whatever the pasted one was called", () => {
+  const sent = (language?: string | null) => {
+    const [block] = encode([
+      {
+        type: "codeBlock",
+        attrs: { language },
+        content: [{ type: "text", text: "x" }],
+      },
+    ]);
+    return (block as { code: { language: string } }).code.language;
+  };
+  assert.equal(sent("cpp"), "c++");
+  assert.equal(sent("TS"), "typescript");
+  assert.equal(sent("c++"), "c++");
+  assert.equal(sent("java/c/c++/c#"), "java/c/c++/c#");
+  for (const other of ["brainfuck", "constructor", "", null, undefined])
+    assert.equal(sent(other), "plain text");
+});
+test("a note Notion refuses is not reported as a connection problem", async () => {
+  const attempt = async (status: number) => {
+    const client = new Client({
+      auth: "fixture",
+      retry: false,
+      logger: () => {},
+      fetch: async () => Response.json({}, { status }),
+    });
+    const body = JSON.stringify({
+      type: "doc",
+      content: [
+        { type: "paragraph", content: [{ type: "text", text: "Hello" }] },
+      ],
+    });
+    try {
+      await operate(client, parent, { action: "save", body });
+    } catch (error) {
+      return failure(error, "save");
+    }
+  };
+  assert.match((await attempt(400))!, /did not accept this note/);
+  for (const status of [401, 403, 404, 409, 429, 500])
+    assert.match((await attempt(status))!, /Check your connection/);
+  assert.match(failure(new TypeError("fetch failed"), "save"), /connection/);
 });
