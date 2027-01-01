@@ -98,6 +98,10 @@ button.primary:hover:enabled {
 button.primary:disabled {
   opacity: 0.65;
 }
+button.cancel {
+  border-radius: 30px;
+  padding: 10px 20px;
+}
 .search,
 form input {
   background: var(--bg);
