@@ -223,7 +223,7 @@ test("a note Notion refuses is not reported as a connection problem", async () =
       return failure(error, "save");
     }
   };
-  assert.match((await attempt(400))!, /did not accept something in this note/);
+  assert.match((await attempt(400))!, /did not accept this note/);
   for (const status of [401, 403, 404, 409, 429, 500])
     assert.match((await attempt(status))!, /Check your connection/);
   assert.match(failure(new TypeError("fetch failed"), "save"), /connection/);

@@ -73,7 +73,7 @@ export async function run(data: RequestData) {
 }
 export function failure(error: unknown, action: RequestData["action"]) {
   if (action === "save" && isHTTPResponseError(error) && error.status === 400)
-    return "Notion did not accept something in this note, such as a link or a code block. Your draft is still on this device. Change it and try again.";
+    return "Notion did not accept this note. Check its links and code blocks, then try again.";
   return "Notion request failed. Check your connection and page permissions, then refresh before retrying.";
 }
 export async function operate(
