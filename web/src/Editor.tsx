@@ -96,7 +96,7 @@ function LinkDialog({ e, close }: { e: Editor; close: () => void }) {
         className="grid gap-3 mt-4"
         onSubmit={(ev) => {
           const url = input.current!.value.trim();
-          if (url && !/^(https?:\/\/\S+|mailto:\S+)$/i.test(url)) {
+          if (!/^(https?:\/\/\S+|mailto:\S+)$/i.test(url)) {
             ev.preventDefault();
             setInvalid(true);
             input.current!.focus();

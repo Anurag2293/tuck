@@ -67,6 +67,10 @@ try {
   assert.equal(await link.getAttribute("href"), "https://example.com/camera");
   await button("Link");
   assert.equal(await url.inputValue(), "https://example.com/camera");
+  await url.fill(" ");
+  await button("Save link");
+  await p.getByText("Use an https://").waitFor();
+  assert.equal(await link.count(), 1);
   await url.fill("https://example.com/other");
   await button("Cancel");
   await closed();
