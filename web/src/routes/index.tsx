@@ -42,6 +42,39 @@ type Library = {
   theme?: string;
   alpha?: boolean;
 };
+type Question = { title: string; text: string; action: string };
+function Confirm({
+  title,
+  text,
+  action,
+  answer,
+}: Question & { answer: (yes: boolean) => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => dialog.current?.showModal(), []);
+  return (
+    <dialog
+      ref={dialog}
+      className="max-w-95"
+      role="alertdialog"
+      aria-labelledby="confirm-title"
+      aria-describedby="confirm-text"
+      onClose={(ev) => answer(ev.currentTarget.returnValue === "yes")}
+    >
+      <h2 id="confirm-title" className="font-bold text-xl">
+        {title}
+      </h2>
+      <p id="confirm-text" className="hint mt-2">
+        {text}
+      </p>
+      <form method="dialog" className="flex justify-end gap-2 mt-6">
+        <button className="cancel">Cancel</button>
+        <button className="primary" value="yes">
+          {action}
+        </button>
+      </form>
+    </dialog>
+  );
+}
 const blank = (): Page => ({
   id: "",
   body: { type: "doc", content: [{ type: "paragraph" }] },
@@ -71,6 +104,9 @@ function App({ user }: { user?: string }) {
   const [q, setQ] = useState("");
   const [settings, setSettings] = useState(false);
   const [toggle, setToggle] = useState(false);
+  const [question, setQuestion] = useState<
+    Question & { answer: (yes: boolean) => void }
+  >();
   const [failed, setFailed] = useState(false);
   const [generation, bump] = useState(0);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -98,6 +134,17 @@ function App({ user }: { user?: string }) {
     }
     setDb(next);
     return true;
+  }
+  function ask(question: Question) {
+    return new Promise<boolean>((resolve) =>
+      setQuestion({
+        ...question,
+        answer: (yes) => {
+          setQuestion(undefined);
+          resolve(yes);
+        },
+      }),
+    );
   }
   function draftsWithout(id: string) {
     const drafts = { ...db.drafts };
@@ -148,6 +195,7 @@ function App({ user }: { user?: string }) {
   }, [settings]);
   useEffect(() => {
     function keydown(ev: KeyboardEvent) {
+      if (document.querySelector("dialog[open]")) return;
       if (ev.key === "Escape") setToggle(false);
       if (
         ev.metaKey &&
@@ -155,7 +203,6 @@ function App({ user }: { user?: string }) {
         !ev.ctrlKey &&
         !ev.shiftKey &&
         ev.key.toLowerCase() === "b" &&
-        !settings &&
         !ev.isComposing
       ) {
         ev.preventDefault();
@@ -163,7 +210,7 @@ function App({ user }: { user?: string }) {
         if (!ev.repeat) setToggle((open) => !open);
         return;
       }
-      if ((ev.ctrlKey || ev.metaKey) && ev.key === "k" && !settings) {
+      if ((ev.ctrlKey || ev.metaKey) && ev.key === "k") {
         ev.preventDefault();
         setToggle(focus || innerWidth <= 740);
         requestAnimationFrame(() =>
@@ -174,8 +221,15 @@ function App({ user }: { user?: string }) {
     window.addEventListener("keydown", keydown, true);
     return () => window.removeEventListener("keydown", keydown, true);
   });
-  function resetEdits() {
-    if (!confirm("Discard unsaved edits and reopen the saved version?")) return;
+  async function resetEdits() {
+    if (
+      !(await ask({
+        title: "Discard unsaved edits?",
+        text: "The saved version will reopen. This can’t be undone.",
+        action: "Discard",
+      }))
+    )
+      return;
     const n = notes.find((n) => n.id === page.id);
     if (n && persist({ drafts: draftsWithout(page.id) })) void open(n, true);
   }
@@ -234,13 +288,23 @@ function App({ user }: { user?: string }) {
   async function remove() {
     if (
       !active?.deleted &&
-      !confirm(
-        page.revision
-          ? "Move this page to Notion trash on all devices?"
-          : page.id
-            ? "Move this note to trash?"
-            : "Discard this draft?",
-      )
+      !(await ask(
+        page.id
+          ? {
+              title: `Move this ${page.revision ? "page" : "note"} to trash?`,
+              text:
+                (page.revision
+                  ? "It moves to Notion’s trash on all your devices. You can restore it in Notion."
+                  : "You can restore it from Trash for 30 days.") +
+                (dirty ? " Your unsaved edits will be lost." : ""),
+              action: "Move to trash",
+            }
+          : {
+              title: "Discard this draft?",
+              text: "This can’t be undone.",
+              action: "Discard",
+            },
+      ))
     )
       return;
     if (page.revision) {
@@ -554,9 +618,11 @@ function App({ user }: { user?: string }) {
                 disabled={loading}
                 onClick={async () => {
                   if (
-                    confirm(
-                      "Disconnect Notion? Saved pages will remain in Notion.",
-                    )
+                    await ask({
+                      title: "Disconnect Notion?",
+                      text: "Saved pages will remain in Notion.",
+                      action: "Disconnect",
+                    })
                   ) {
                     const r = await request({ action: "disconnect" });
                     if (r && "connected" in r && page.revision) draft();
@@ -609,6 +675,7 @@ function App({ user }: { user?: string }) {
           )}
         </dialog>
       )}
+      {question && <Confirm {...question} />}
     </main>
   );
 }

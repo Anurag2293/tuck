@@ -40,7 +40,7 @@ import {
   RotateCcw,
   CloudUpload,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { plain } from "./blocks";
 export type Page = {
   id: string;
@@ -63,7 +63,91 @@ type Props = {
   pin: () => void;
   notify: (s: string) => void;
 };
+function LinkDialog({ e, close }: { e: Editor; close: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const [href] = useState<string>(e.getAttributes("link").href || "");
+  const [invalid, setInvalid] = useState(false);
+  useEffect(() => {
+    dialog.current?.showModal();
+    input.current?.select();
+  }, []);
+  function apply(url: string) {
+    const c = e.chain().focus().extendMarkRange("link");
+    if (url) c.setLink({ href: url }).run();
+    else c.unsetLink().run();
+  }
+  return (
+    <dialog
+      ref={dialog}
+      className="max-w-95"
+      aria-labelledby="link-title"
+      onClose={() => {
+        // The browser gives the editor focus back, but not its selection
+        e.view.focus();
+        close();
+      }}
+    >
+      <h2 id="link-title" className="font-bold text-xl">
+        {href ? "Edit link" : "Add link"}
+      </h2>
+      <form
+        method="dialog"
+        className="grid gap-3 mt-4"
+        onSubmit={(ev) => {
+          const url = input.current!.value.trim();
+          if (url && !/^(https?:\/\/\S+|mailto:\S+)$/i.test(url)) {
+            ev.preventDefault();
+            setInvalid(true);
+            input.current!.focus();
+          } else apply(url);
+        }}
+      >
+        <input
+          ref={input}
+          aria-label="Link URL"
+          aria-invalid={invalid}
+          aria-describedby={invalid ? "link-error" : undefined}
+          inputMode="url"
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          defaultValue={href || "https://"}
+          onChange={() => setInvalid(false)}
+        />
+        {invalid && (
+          <p id="link-error" role="alert">
+            Use an https://, http:// or mailto: link.
+          </p>
+        )}
+        <div className="flex justify-end gap-2 mt-3">
+          {href && (
+            <button
+              type="button"
+              className="cancel text-accent mr-auto"
+              onClick={() => {
+                apply("");
+                dialog.current?.close();
+              }}
+            >
+              Remove
+            </button>
+          )}
+          <button
+            type="button"
+            className="cancel"
+            onClick={() => dialog.current?.close()}
+          >
+            Cancel
+          </button>
+          <button className="primary">{href ? "Save link" : "Add link"}</button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
 function Format({ e }: { e: Editor }) {
+  const [link, setLink] = useState(false);
   useEditorState({
     editor: e,
     selector: ({ transactionNumber }) => transactionNumber,
@@ -122,23 +206,7 @@ function Format({ e }: { e: Editor }) {
       "codeBlock",
       () => chain().toggleCodeBlock().run(),
     ],
-    [
-      "Link",
-      Link,
-      "link",
-      () => {
-        const url = prompt(
-          "Link URL (clear to remove)",
-          e.getAttributes("link").href || "https://",
-        )?.trim();
-        if (url === undefined) return;
-        const c = chain().extendMarkRange("link");
-        if (!url) c.unsetLink().run();
-        else if (/^(https?:\/\/\S+|mailto:\S+)$/i.test(url))
-          c.setLink({ href: url }).run();
-        else alert("Use an https://, http:// or mailto: link.");
-      },
-    ],
+    ["Link", Link, "link", () => setLink(true)],
   ] as const;
   return (
     <div className="format flex flex-wrap">
@@ -154,6 +222,7 @@ function Format({ e }: { e: Editor }) {
           <Icon />
         </button>
       ))}
+      {link && <LinkDialog e={e} close={() => setLink(false)} />}
     </div>
   );
 }
@@ -241,6 +310,7 @@ export function Writer({
   };
   useEffect(() => {
     function key(ev: KeyboardEvent) {
+      if (document.querySelector("dialog[open]")) return;
       if (
         ev.metaKey &&
         ev.shiftKey &&
