@@ -1,5 +1,10 @@
 import { auth } from "@clerk/tanstack-react-start/server";
-import { Client, isFullBlock, isFullPage } from "@notionhq/client";
+import {
+  Client,
+  isFullBlock,
+  isFullPage,
+  isHTTPResponseError,
+} from "@notionhq/client";
 import { createHash } from "node:crypto";
 import type { RequestData } from "./api";
 import { decode, encode, plain, titleOf } from "./blocks";
@@ -62,12 +67,14 @@ export async function run(data: RequestData) {
       },
     });
     return await operate(client, parent, data);
-  } catch {
-    return {
-      error:
-        "Notion request failed. Check your connection and page permissions, then refresh before retrying.",
-    };
+  } catch (error) {
+    return { error: failure(error, data.action) };
   }
+}
+export function failure(error: unknown, action: RequestData["action"]) {
+  if (action === "save" && isHTTPResponseError(error) && error.status === 400)
+    return "Notion did not accept something in this note, such as a link or a code block. Your draft is still on this device. Change it and try again.";
+  return "Notion request failed. Check your connection and page permissions, then refresh before retrying.";
 }
 export async function operate(
   client: Client,
