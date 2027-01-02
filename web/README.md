@@ -17,4 +17,8 @@ The web editor supports up to 60,000 characters and sends up to 100 top-level bl
 - `npm run check` checks TypeScript.
 - `npm test` runs simulated Notion operations without a live account.
 - With the dev server running on port 5198, run `npx playwright install chromium` and `npm run test:browser`. Set URL for another origin or CHROMIUM for a local executable.
-- `npm run build` generates the Vercel Build Output in .vercel/output using Nitro. For a preview with Clerk keys configured on Vercel, use a remote build from this folder so Vite receives the preview environment.
+- `npm run build` generates the Vercel Build Output in .vercel/output using Nitro. For a preview with Clerk keys configured on Vercel, use a remote build so Vite receives the preview environment.
+
+## Deployment
+
+Merging to `main` deploys [usetuck.vercel.app](https://usetuck.vercel.app) through Vercel's GitHub integration. Other branches are not deployed. The Vercel project's root directory is `web`, so run `vercel deploy` from the repository root, not from this folder, for a manual preview, and add `--prod` for production. The Convex backend is not part of this and is still deployed by hand.
